@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls \"C:\\\\Users\\\\Alex\\\\.claude\\\\projects\\\\e--01-CODE-01-TRADING-QUANT-RESEARCH\\\\memory\\\\\" 2>&1)",
+      "Read(//c/Users/Alex/.claude/projects/e--01-CODE-01-TRADING-QUANT-RESEARCH/**)",
+      "Bash(uv --version)",
+      "Bash(psql --version)",
+      "Bash(docker --version)",
+      "Bash(git --version)",
+      "PowerShell($tools = @{}; foreach \\($cmd in @\\('uv','gh','docker','python','git'\\)\\) { $found = Get-Command $cmd -ErrorAction SilentlyContinue; if \\($found\\) { $tools[$cmd] = \"$\\($found.Source\\) :: $\\(& $cmd --version 2>&1 | Select-Object -First 1\\)\" } else { $tools[$cmd] = 'NOT FOUND' } }; $tools | Format-Table -AutoSize)",
+      "PowerShell(winget install --id=astral-sh.uv -e --accept-source-agreements --accept-package-agreements --silent 2>&1)",
+      "PowerShell($candidates = @\\(\"$env:LOCALAPPDATA\\\\Microsoft\\\\WinGet\\\\Packages\",\"$env:USERPROFILE\\\\.local\\\\bin\",\"$env:LOCALAPPDATA\\\\Programs\\\\uv\"\\); foreach \\($c in $candidates\\) { if \\(Test-Path $c\\) { Get-ChildItem -Path $c -Recurse -Filter uv.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName } })",
+      "mcp__github__get_me",
+      "PowerShell($root = 'e:\\\\01_CODE\\\\01_TRADING\\\\QUANT_RESEARCH\\\\equity-research'; $dirs = @\\('docs','scripts','tests/data','tests/universe','tests/backtester','tests/strategies','tests/validation','tests/reporting','src/equity_research/data/ingestion','src/equity_research/data/storage','src/equity_research/data/validation','src/equity_research/data/access','src/equity_research/universe','src/equity_research/backtester','src/equity_research/strategies','src/equity_research/validation','src/equity_research/reporting'\\); New-Item -ItemType Directory -Path $root -Force | Out-Null; foreach \\($d in $dirs\\) { New-Item -ItemType Directory -Path \\(Join-Path $root $d\\) -Force | Out-Null }; Write-Output 'Directory tree created.'; Get-ChildItem -Path $root -Recurse -Directory | Select-Object -ExpandProperty FullName)",
+      "PowerShell($env:Path = 'C:\\\\Users\\\\Alex\\\\AppData\\\\Local\\\\Microsoft\\\\WinGet\\\\Packages\\\\astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe;' + $env:Path; Set-Location 'e:\\\\01_CODE\\\\01_TRADING\\\\QUANT_RESEARCH\\\\equity-research'; uv sync 2>&1 | Select-Object -Last 60)",
+      "PowerShell($env:Path = 'C:\\\\Users\\\\Alex\\\\AppData\\\\Local\\\\Microsoft\\\\WinGet\\\\Packages\\\\astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe;' + $env:Path; Set-Location 'e:\\\\01_CODE\\\\01_TRADING\\\\QUANT_RESEARCH\\\\equity-research'; Remove-Item -Recurse -Force .venv -ErrorAction SilentlyContinue; uv python install 3.12 2>&1; uv python pin 3.12 2>&1; uv sync 2>&1 | Select-Object -Last 20)",
+      "PowerShell($env:Path = 'C:\\\\Users\\\\Alex\\\\AppData\\\\Local\\\\Microsoft\\\\WinGet\\\\Packages\\\\astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe;' + $env:Path; Set-Location 'e:\\\\01_CODE\\\\01_TRADING\\\\QUANT_RESEARCH\\\\equity-research'; Write-Output '=== uv run pytest ==='; uv run pytest -q 2>&1; Write-Output ''; Write-Output '=== uv run ruff check ==='; uv run ruff check 2>&1; Write-Output ''; Write-Output '=== uv run ruff format --check ==='; uv run ruff format --check 2>&1; Write-Output ''; Write-Output '=== uv run mypy ==='; uv run mypy 2>&1)",
+      "PowerShell($env:Path = 'C:\\\\Users\\\\Alex\\\\AppData\\\\Local\\\\Microsoft\\\\WinGet\\\\Packages\\\\astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe;' + $env:Path; Set-Location 'e:\\\\01_CODE\\\\01_TRADING\\\\QUANT_RESEARCH\\\\equity-research'; Write-Output '=== uv run pytest ==='; uv run pytest -q 2>&1 | Select-String -NotMatch 'VIRTUAL_ENV|At line|CategoryInfo|FullyQualified|^\\\\+|^\\\\s+~'; Write-Output ''; Write-Output '=== uv run ruff check ==='; uv run ruff check 2>&1 | Select-String -NotMatch 'VIRTUAL_ENV|At line|CategoryInfo|FullyQualified|^\\\\+|^\\\\s+~'; Write-Output ''; Write-Output '=== uv run mypy ==='; uv run mypy 2>&1 | Select-String -NotMatch 'VIRTUAL_ENV|At line|CategoryInfo|FullyQualified|^\\\\+|^\\\\s+~')",
+      "mcp__github__create_repository",
+      "PowerShell(git config --global user.name 2>&1)",
+      "PowerShell(git config --global user.email 2>&1)"
+    ]
+  }
+}
