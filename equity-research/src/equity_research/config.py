@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     log_format: LogFormat = "json"
 
+    # PostgreSQL DSN. Default targets the local docker-compose stack so the
+    # smoke suite has a sane fallback; production / CI override via env.
+    database_url: str = (
+        "postgresql+psycopg://equity:equity_dev_password@localhost:5432/equity_research"
+    )
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

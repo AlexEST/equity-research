@@ -19,8 +19,8 @@ The project is built in checkpointed steps; each step is reviewed before moving 
 
 | Step | Scope | Status |
 | ---- | ----- | ------ |
-| 1 | Project bootstrap (tooling, package skeleton, logging/config, CI-ready) | in progress |
-| 2 | PostgreSQL schema + migrations (bitemporal fundamentals, securities, corporate actions, universe membership) | pending |
+| 1 | Project bootstrap (tooling, package skeleton, logging/config, CI-ready) | done |
+| 2 | PostgreSQL schema + migrations (bitemporal fundamentals, securities, corporate actions, universe membership) | done |
 | 3 | SEC EDGAR fundamentals ingestion (rate-limited, point-in-time) | pending |
 | 4 | Finazon daily price ingestion + corporate-action detection | pending |
 | 5+ | Universe construction, vectorized cross-sectional backtester, walk-forward / purged k-fold validation, reporting | pending |
@@ -39,28 +39,46 @@ Libraries are added per build step, not up-front, to keep the dependency surface
 
 ## Local setup
 
-Prerequisites: Python 3.12+ (uv will manage the actual interpreter), [uv](https://github.com/astral-sh/uv), Docker, Git.
+Prerequisites: Python 3.12+ (uv will manage the actual interpreter), [uv](https://github.com/astral-sh/uv), Docker Desktop, Git.
+
+> **Repo layout note:** the GitHub repo `AlexEST/equity-research` is the parent workspace; the Python project lives in the `equity-research/` subfolder. All commands below run inside that subfolder.
 
 ```powershell
-# 1. clone
-git clone https://github.com/AlexEST/equity-research.git
-cd equity-research
+# 1. clone (the GitHub repo is the parent; project lives one level down)
+git clone https://github.com/AlexEST/equity-research.git quant-research
+cd quant-research/equity-research
 
-# 2. install deps (creates .venv)
+# 2. install deps (creates .venv with Python 3.12 pinned via uv)
 uv sync
 
 # 3. environment
 Copy-Item .env.example .env
 # edit .env for any local overrides
 
-# 4. start Postgres (used from Step 2 onward)
+# 4. start Postgres
 docker compose up -d
 
-# 5. install pre-commit hooks
+# 5. apply DB migrations
+uv run alembic upgrade head
+
+# 6. install pre-commit hooks
 uv run pre-commit install
 
-# 6. run the test suite
-uv run pytest
+# 7. run the test suite (DB-backed tests are tagged `integration`)
+uv run pytest                        # all tests (Postgres must be running)
+uv run pytest -m "not integration"   # smoke only, no DB needed
+```
+
+### Day-to-day
+
+```powershell
+uv run alembic revision -m "add foo"   # new migration
+uv run alembic upgrade head            # apply pending migrations
+uv run alembic downgrade -1            # roll back one migration
+uv run pytest                          # tests
+uv run ruff check                      # lint
+uv run ruff format                     # format
+uv run mypy                            # types (strict)
 ```
 
 ## Repository layout
@@ -68,22 +86,29 @@ uv run pytest
 ```
 equity-research/
 ├── pyproject.toml          # dependencies, ruff, mypy, pytest config
-├── docker-compose.yml      # local Postgres
+├── docker-compose.yml      # local Postgres 16
+├── alembic.ini             # migration config
+├── alembic/
+│   ├── env.py              # uses Settings.database_url unless overridden
+│   └── versions/           # migration scripts
 ├── .pre-commit-config.yaml # ruff, mypy, hygiene hooks
 ├── .env.example            # template for local secrets
-├── docs/                   # data-source docs, design notes
+├── docs/
+│   └── schema.md           # bitemporal data model rationale
 ├── scripts/                # CLI entry points (ingest, backtest, etc.)
 ├── src/equity_research/
+│   ├── config.py           # pydantic-settings, .env, defaults
+│   ├── logging.py          # structlog JSON
 │   ├── data/
 │   │   ├── ingestion/      # ETL from Finazon, EDGAR
-│   │   ├── storage/        # DB models, Parquet writers
+│   │   ├── storage/        # DB models, engine/session helpers
 │   │   ├── validation/     # data quality checks
 │   │   └── access/         # point-in-time query API
 │   ├── universe/           # Russell 1000/2000/3000 construction
-│   ├── backtester/         # cross-sectional vectorized backtester
-│   ├── strategies/         # factor strategy implementations
+│   ├── backtester/
+│   ├── strategies/
 │   ├── validation/         # walk-forward, purged k-fold, Deflated Sharpe
-│   └── reporting/          # performance reports
+│   └── reporting/
 └── tests/                  # mirrors src/
 ```
 

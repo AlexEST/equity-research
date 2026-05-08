@@ -8,8 +8,11 @@ authors = [{ name = "Alexander Chelpanov" }]
 license = { text = "Proprietary" }
 
 dependencies = [
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
     "pydantic>=2.7",
     "pydantic-settings>=2.4",
+    "sqlalchemy>=2.0",
     "structlog>=24.1",
 ]
 
