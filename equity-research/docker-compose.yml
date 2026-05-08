@@ -1,0 +1,26 @@
+# Local development services. Use:
+#   docker compose up -d         # start
+#   docker compose down          # stop
+#   docker compose down -v       # stop and wipe data
+services:
+  postgres:
+    image: postgres:16
+    container_name: equity-research-pg
+    environment:
+      POSTGRES_DB: equity_research
+      POSTGRES_USER: equity
+      POSTGRES_PASSWORD: equity_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U equity -d equity_research"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+    name: equity-research-pgdata

@@ -1,0 +1,60 @@
+# Environments
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+build/
+dist/
+wheels/
+.installed.cfg
+*.egg
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.cache/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Project data (never commit data files). Anchored to repo root so it doesn't
+# also exclude `src/equity_research/data/`, which is the data-layer package.
+/data/
+*.parquet
+*.feather
+*.duckdb
+*.sqlite
+*.sqlite3
+*.csv.gz
+db_dumps/
+
+# Notebooks (committed selectively)
+.ipynb_checkpoints/
+notebooks/scratch/
+
+# uv / packaging
+# (`.python-version` IS committed; it pins the project Python for uv/pyenv.)

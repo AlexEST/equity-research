@@ -1,0 +1,1 @@
+"""Concrete factor strategy implementations."""

@@ -1,0 +1,47 @@
+"""Application configuration.
+
+Loaded from environment variables and the ``.env`` file (in that priority order,
+with env vars winning). Add fields here as later build steps need them; keep the
+defaults usable in dev so the test suite runs without a populated ``.env``.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+LogFormat = Literal["json", "console"]
+Environment = Literal["dev", "test", "prod"]
+
+
+class Settings(BaseSettings):
+    """Project-wide settings.
+
+    Field naming follows the ``UPPER_SNAKE_CASE`` env-var convention; pydantic
+    matches them case-insensitively. Unknown env vars are ignored so the same
+    ``.env`` can serve future build steps without breaking earlier ones.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    env: Environment = "dev"
+    log_level: LogLevel = "INFO"
+    log_format: LogFormat = "json"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return a process-wide cached :class:`Settings` instance.
+
+    Cached so config-driven setup (e.g. logging) is idempotent within a run.
+    Call :meth:`get_settings.cache_clear` in tests that mutate the environment.
+    """
+    return Settings()
