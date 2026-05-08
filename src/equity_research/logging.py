@@ -52,7 +52,11 @@ def configure_logging(settings: Settings | None = None) -> None:
         processors=[*shared_processors, renderer],
         wrapper_class=structlog.make_filtering_bound_logger(level),
         context_class=dict,
-        logger_factory=structlog.PrintLoggerFactory(file=sys.stdout),
+        # Use the stdlib factory so emitted records have ``.name`` (required
+        # by ``structlog.stdlib.add_logger_name``) and so output routes
+        # through the root handler configured above. ``PrintLoggerFactory``
+        # would short-circuit stdlib and break those processors.
+        logger_factory=structlog.stdlib.LoggerFactory(),
         cache_logger_on_first_use=True,
     )
 

@@ -44,9 +44,7 @@ def test_insert_and_query_security_with_ticker(db_session: Session) -> None:
     assert apple.security_id is not None
     assert apple.created_at is not None  # server-default populated
 
-    fetched = db_session.scalar(
-        sa.select(Security).where(Security.cik == "0000320193")
-    )
+    fetched = db_session.scalar(sa.select(Security).where(Security.cik == "0000320193"))
     assert fetched is not None
     assert fetched.name == "Apple Inc."
     assert fetched.primary_exchange == "NASDAQ"

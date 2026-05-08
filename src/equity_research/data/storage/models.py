@@ -228,9 +228,7 @@ class CorporateAction(Base):
     security: Mapped[Security] = relationship(back_populates="actions")
 
     __table_args__ = (
-        sa.Index(
-            "ix_corp_actions_security_effective", "security_id", "effective_date"
-        ),
+        sa.Index("ix_corp_actions_security_effective", "security_id", "effective_date"),
         sa.Index("ix_corp_actions_knowable", "knowable_date"),
         sa.CheckConstraint(
             "knowable_date <= effective_date",
@@ -303,9 +301,7 @@ class FundamentalsFact(Base):
     filing_date: Mapped[date] = mapped_column(sa.Date)
     accession_number: Mapped[str | None] = mapped_column(sa.String(20), nullable=True)
     value: Mapped[Decimal] = mapped_column(NUMERIC(28, 6))
-    is_restatement: Mapped[bool] = mapped_column(
-        sa.Boolean, server_default=sa.text("false")
-    )
+    is_restatement: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.text("false"))
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now()
     )

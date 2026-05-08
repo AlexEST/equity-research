@@ -21,7 +21,7 @@ The project is built in checkpointed steps; each step is reviewed before moving 
 | ---- | ----- | ------ |
 | 1 | Project bootstrap (tooling, package skeleton, logging/config, CI-ready) | done |
 | 2 | PostgreSQL schema + migrations (bitemporal fundamentals, securities, corporate actions, universe membership) | done |
-| 3 | SEC EDGAR fundamentals ingestion (rate-limited, point-in-time) | pending |
+| 3 | SEC EDGAR fundamentals ingestion (rate-limited, point-in-time) | done |
 | 4 | Finazon daily price ingestion + corporate-action detection | pending |
 | 5+ | Universe construction, vectorized cross-sectional backtester, walk-forward / purged k-fold validation, reporting | pending |
 
@@ -81,6 +81,26 @@ uv run ruff format                     # format
 uv run mypy                            # types (strict)
 ```
 
+### Ingest fundamentals from SEC EDGAR
+
+```powershell
+# .env: set EDGAR_USER_AGENT to a real "Org Name contact@example.com" string
+# (SEC requires identifying contact info on every request).
+
+# Default run: ingest the curated 8-issuer sample roster.
+uv run python -m scripts.ingest_edgar
+
+# Refresh a specific CIK, bypassing the on-disk JSON cache.
+uv run python -m scripts.ingest_edgar --cik 320193 --refresh
+```
+
+Cached EDGAR JSON lands under `data/raw/edgar/{submissions,companyfacts}/`
+(gitignored). Re-running the parser/loader on the cache costs zero SEC
+requests; only `--refresh` re-hits the API. See
+[docs/schema.md](docs/schema.md) for the bitemporal-query rationale and
+[src/equity_research/data/ingestion/edgar/](src/equity_research/data/ingestion/edgar/)
+for module-level docstrings on each ingestion stage.
+
 ## Repository layout
 
 ```
@@ -95,12 +115,14 @@ equity-research/
 ├── .env.example            # template for local secrets
 ├── docs/
 │   └── schema.md           # bitemporal data model rationale
-├── scripts/                # CLI entry points (ingest, backtest, etc.)
+├── scripts/
+│   └── ingest_edgar.py     # SEC EDGAR ingestion CLI
 ├── src/equity_research/
 │   ├── config.py           # pydantic-settings, .env, defaults
 │   ├── logging.py          # structlog JSON
 │   ├── data/
-│   │   ├── ingestion/      # ETL from Finazon, EDGAR
+│   │   ├── ingestion/
+│   │   │   └── edgar/      # SEC EDGAR fundamentals ingestion (step 3)
 │   │   ├── storage/        # DB models, engine/session helpers
 │   │   ├── validation/     # data quality checks
 │   │   └── access/         # point-in-time query API

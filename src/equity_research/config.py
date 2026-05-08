@@ -8,6 +8,7 @@ defaults usable in dev so the test suite runs without a populated ``.env``.
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -41,6 +42,19 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql+psycopg://equity:equity_dev_password@localhost:5432/equity_research"
     )
+
+    # ----- SEC EDGAR -----
+    # SEC requires every request to identify the caller (org + email) in the
+    # User-Agent. The fair-access cap is 10 requests/second per IP; we set the
+    # client default below that to leave headroom and absorb retries.
+    # https://www.sec.gov/os/accessing-edgar-data
+    edgar_user_agent: str = "Equity Research Platform contact@example.com"
+    edgar_base_url: str = "https://data.sec.gov"
+    edgar_rate_limit_per_second: float = 8.0
+    # Where on-disk JSON dumps of EDGAR responses live. Cached so reprocessing
+    # the catalog/parser doesn't re-hit SEC. Resolved relative to the working
+    # directory; the default sits under the gitignored `/data/` tree.
+    edgar_cache_dir: Path = Path("data/raw/edgar")
 
 
 @lru_cache(maxsize=1)

@@ -100,3 +100,45 @@ The query patterns we built for:
 - **`data_quality_flags`** — the validation layer will need a place to record flagged rows (extreme returns, zero-volume non-holiday days, etc.). Added in the step that introduces validation, not now, because the schema is dictated by the validator's needs and we haven't designed those yet.
 - **Price tables** (`prices_daily`, `prices_intraday`) — these live as Parquet on disk per the architectural plan. A small `dataset_files` PG table to track parquet partitions may be added later if needed for invalidation/backfill tracking.
 - **As-restated views** — restatements are stored, but a `fundamentals_as_reported(as_of_date)` query helper / view is part of the access layer, not the schema migration.
+
+## Step 3: EDGAR ingestion
+
+The bitemporal store is now populated from SEC EDGAR via
+[src/equity_research/data/ingestion/edgar/](../src/equity_research/data/ingestion/edgar/).
+Implementation choices worth recording (the code's own docstrings cover the
+rest):
+
+- **One endpoint, one cache.** Every CIK incurs exactly two HTTP calls — one
+  to `/submissions/CIK*.json` (entity name + current tickers) and one to
+  `/api/xbrl/companyfacts/CIK*.json` (every reported us-gaap concept across
+  history, including restatements). Both responses are written verbatim to
+  `data/raw/edgar/` so reparsing the catalog or fixing a parser bug never
+  re-hits SEC.
+- **Curated metric catalog.** The seed migration `0002_seed_core_metrics`
+  inserts 15 us-gaap concepts (revenue, net income, total assets, EPS basic
+  / diluted, opcf, capex, shares outstanding, etc.). Concepts outside the
+  catalog are silently skipped at parse time; adding a metric is a single
+  follow-up migration plus one entry in
+  `equity_research.data.ingestion.edgar.metrics.CORE_METRICS`.
+- **Restatement marking is derived.** The loader writes every
+  `(period_end, filing_date)` row it sees; once a batch is in, a single
+  `UPDATE` flips `is_restatement = TRUE` on all but the earliest filing per
+  `(security_id, metric_id, period_end)`. The flag is therefore always
+  consistent with the bitemporal chain — and queries that just want
+  "as-reported on date X" don't need to care about it because the
+  `MAX(filing_date) <= as_of` lookup on `ix_fund_facts_pit_lookup` already
+  picks the right row.
+- **Form filter.** Only 10-K, 10-Q, 20-F, 40-F and their `/A` amendments are
+  ingested. 8-K facts are dropped: they republish numbers without
+  consistent dating, and the small recall loss buys a clean bitemporal
+  invariant.
+- **Rate limiting.** A token-bucket limiter caps client calls below SEC's
+  fair-access threshold (default 8 rps; SEC's ceiling is 10). Retries on
+  429/5xx use exponential backoff; 404 fails fast (no such CIK).
+
+The hand-curated `SAMPLE_ROSTER` (AAPL, MSFT, GOOGL, BRK-B, JPM, META,
+STLA, DELL) exists to exercise edge cases the broader Russell-3000 will
+hit later — ticker change (FB→META), merger-driven re-listing
+(FCAU→STLA), take-private/re-IPO (DELL), financials-sector concept usage
+(JPM), and dual-class shares (BRK, GOOGL/GOOG). It is **not** a universe;
+universe construction is step 5+.
