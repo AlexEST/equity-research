@@ -6,7 +6,12 @@ Modes:
   upsert ``securities`` + ``security_tickers``.
 * ``--mode prices`` (4b): per-ticker backfill of ``/eod`` + ``/splits``
   + ``/div``; persist CAs to the bitemporal store and write
-  year-partitioned parquet with self-recomputed adjusted close.
+  year-partitioned parquet with vendor adjusted close.
+* ``--mode bulk`` (4c): one ``/eod-bulk-last-day/{GROUP}`` call ->
+  append today's bar for every active SecurityTicker; runs ratio-drift
+  sanity check and writes warnings to ``reports/drift_*.csv``.
+* ``--mode sanity-edgar`` (4c): join EDGAR shares_outstanding facts
+  against parquet prices and emit a CSV self-consistency report.
 
 Examples
 --------
@@ -19,10 +24,13 @@ Step 4b — full SAMPLE_ROSTER backfill::
 
     uv run python -m scripts.ingest_eodhd --mode prices
 
-Step 4b — single ticker (and skip the cache)::
+Step 4c — daily bulk update::
 
-    uv run python -m scripts.ingest_eodhd --mode prices \
-        --ticker AAPL --primary-exchange NASDAQ --refresh
+    uv run python -m scripts.ingest_eodhd --mode bulk
+
+Step 4c — EDGAR-internal sanity report::
+
+    uv run python -m scripts.ingest_eodhd --mode sanity-edgar
 """
 
 from __future__ import annotations
@@ -30,6 +38,8 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from datetime import date
+from pathlib import Path
 
 from equity_research.config import get_settings
 from equity_research.data.ingestion.eodhd import (
@@ -40,14 +50,23 @@ from equity_research.data.ingestion.eodhd import (
     PricesIngestStats,
     PricesStorage,
 )
+from equity_research.data.ingestion.eodhd.bulk_loader import (
+    BulkLoadStats,
+    ingest_bulk_day,
+)
 from equity_research.data.ingestion.eodhd.prices_loader import ingest_prices_for_ticker
+from equity_research.data.ingestion.eodhd.sanity_edgar import (
+    SanityStats,
+    run_edgar_sanity_check,
+)
 from equity_research.data.ingestion.eodhd.universe import UniverseLoadStats, load_universe
 from equity_research.data.storage.session import session_scope
 from equity_research.logging import configure_logging, get_logger
 
 _log = get_logger(__name__)
 
-_MODES = ("universe", "prices")
+_MODES = ("universe", "prices", "bulk", "sanity-edgar")
+_DEFAULT_REPORTS_DIR = Path("reports")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -104,6 +123,16 @@ def _build_parser() -> argparse.ArgumentParser:
             "Use when a network failure mid-batch should not drop earlier writes."
         ),
     )
+    parser.add_argument(
+        "--bulk-date",
+        help="Pin the bulk session to ISO YYYY-MM-DD (default: latest).",
+    )
+    parser.add_argument(
+        "--reports-dir",
+        type=Path,
+        default=_DEFAULT_REPORTS_DIR,
+        help="Where bulk drift / sanity reports are written (default: ./reports).",
+    )
     return parser
 
 
@@ -118,6 +147,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if args.mode == "prices":
         return _run_prices(args)
+    if args.mode == "bulk":
+        return _run_bulk(args)
+    if args.mode == "sanity-edgar":
+        return _run_sanity_edgar(args)
     raise AssertionError(f"unhandled mode: {args.mode}")
 
 
@@ -285,6 +318,62 @@ def _print_prices_summary(
         print(f"Failures: {len(failures)}")
         for ticker, msg in failures:
             print(f"  {ticker}: {msg}")
+
+
+def _print_bulk_summary(stats: BulkLoadStats) -> None:
+    print(
+        f"Bulk: fetched={stats.fetched_rows}, matched={stats.matched_rows}, "
+        f"skipped (no ticker)={stats.rows_skipped_no_ticker}, "
+        f"securities updated={stats.securities_updated}; "
+        f"drift warnings={len(stats.drift_warnings)}."
+    )
+    if stats.drift_warnings:
+        for w in stats.drift_warnings[:10]:
+            print(
+                f"  drift {w.ticker:8s} {w.bar_date}: "
+                f"prev={w.previous_ratio:.6f} today={w.today_ratio:.6f} "
+                f"drift={w.drift:.4%}"
+            )
+
+
+def _print_sanity_summary(stats: SanityStats) -> None:
+    print(
+        f"EDGAR sanity: rows={stats.rows_written}, "
+        f"securities w/o prices={stats.securities_with_no_prices}; "
+        f"report={stats.output_path}"
+    )
+
+
+def _run_bulk(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    storage = PricesStorage(settings.parquet_dir)
+    bulk_date = date.fromisoformat(args.bulk_date) if args.bulk_date else None
+    try:
+        with EodhdClient() as client, session_scope() as session:
+            stats = ingest_bulk_day(
+                session,
+                client=client,
+                storage=storage,
+                exchange_group=args.exchange_group,
+                bulk_date=bulk_date,
+                drift_report_dir=args.reports_dir,
+                force_refresh=args.refresh,
+            )
+    except EodhdHTTPError as exc:
+        _log.error("eodhd.bulk.http_failed", error=str(exc))
+        print(f"EODHD HTTP error: {exc}", file=sys.stderr)
+        return 1
+    _print_bulk_summary(stats)
+    return 0
+
+
+def _run_sanity_edgar(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    storage = PricesStorage(settings.parquet_dir)
+    with session_scope() as session:
+        stats = run_edgar_sanity_check(session, storage, output_dir=args.reports_dir)
+    _print_sanity_summary(stats)
+    return 0
 
 
 if __name__ == "__main__":

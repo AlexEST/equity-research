@@ -14,6 +14,11 @@ Step 4 is delivered in three slices:
 See ``docs/data-sources.md`` for the vendor decision and endpoint catalog.
 """
 
+from equity_research.data.ingestion.eodhd.bulk_loader import (
+    BulkLoadStats,
+    DriftWarning,
+    ingest_bulk_day,
+)
 from equity_research.data.ingestion.eodhd.client import EodhdClient, EodhdHTTPError
 from equity_research.data.ingestion.eodhd.prices_loader import (
     PricesIngestionError,
@@ -21,6 +26,7 @@ from equity_research.data.ingestion.eodhd.prices_loader import (
     ingest_prices_for_ticker,
 )
 from equity_research.data.ingestion.eodhd.sample_roster import SAMPLE_ROSTER, EodhdIssuer
+from equity_research.data.ingestion.eodhd.sanity_edgar import SanityStats, run_edgar_sanity_check
 from equity_research.data.ingestion.eodhd.schema import (
     Dividend,
     EodBar,
@@ -32,7 +38,9 @@ from equity_research.data.ingestion.eodhd.storage import PRICES_SCHEMA, PricesSt
 __all__ = [
     "PRICES_SCHEMA",
     "SAMPLE_ROSTER",
+    "BulkLoadStats",
     "Dividend",
+    "DriftWarning",
     "EodBar",
     "EodhdClient",
     "EodhdHTTPError",
@@ -41,6 +49,9 @@ __all__ = [
     "PricesIngestStats",
     "PricesIngestionError",
     "PricesStorage",
+    "SanityStats",
     "Split",
+    "ingest_bulk_day",
     "ingest_prices_for_ticker",
+    "run_edgar_sanity_check",
 ]

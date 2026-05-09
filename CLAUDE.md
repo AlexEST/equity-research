@@ -16,8 +16,8 @@ The project ships in numbered, reviewed steps. Don't pull scope from later steps
 | 2 | PostgreSQL bitemporal schema + Alembic migrations | done |
 | 3 | SEC EDGAR fundamentals ingestion | done |
 | 4a | EODHD universe loader (active + delisted, NYSE/NASDAQ/AMEX common+preferred) | done |
-| 4b | EODHD per-ticker prices + splits + dividends; self-recomputed adjusted close (CRSP-style); parquet at year=Y/prices.parquet | done |
-| 4c | EODHD bulk-daily updater + EDGAR-internal sanity check | pending |
+| 4b | EODHD per-ticker prices + splits + dividends; vendor adjusted close in parquet at year=Y/prices.parquet | done |
+| 4c | EODHD bulk-daily updater + ratio-drift sanity + EDGAR-internal sanity (CSV reports) | done |
 | 5+ | Universe construction, vectorized backtester, walk-forward / purged k-fold validation, reporting | pending |
 
 When the user says "этап N" / "step N", map to this table. Each step lands as one or a few commits with tests + docs.

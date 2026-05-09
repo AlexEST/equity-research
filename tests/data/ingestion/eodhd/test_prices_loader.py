@@ -116,12 +116,11 @@ def test_ingest_writes_parquet_and_recomputes_adj_close(
     assert stats.ca.splits_inserted == 1
     assert stats.ca.dividends_inserted == 0
 
-    # Parquet content
+    # Parquet content — adjusted_close is the vendor-supplied value.
     history = storage.read_security(sec.security_id)
     assert history.height == 2
     pre_split = history.filter(pl.col("date") == date(2020, 8, 28))
     assert pre_split["close"].to_list() == [504.0]
-    # 504 * (1/4) = 126.0
     assert pre_split["adjusted_close"].to_list() == [126.0]
     on_split = history.filter(pl.col("date") == date(2020, 8, 31))
     assert on_split["adjusted_close"].to_list() == [127.0]

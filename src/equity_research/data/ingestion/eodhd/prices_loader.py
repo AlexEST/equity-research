@@ -9,15 +9,21 @@ For one ``ticker.exchange_group`` pair this module:
    ``security_tickers`` history table (must be populated by the
    step-4a universe loader first).
 3. Persists splits + dividends to ``corporate_actions`` (idempotent).
-4. Reads back the full corporate-action history for the security and
-   recomputes ``adjusted_close`` for every bar using the CRSP-style
-   backward adjustment in :mod:`.adjustments`.
-5. Writes the bar history (raw OHLCV + recomputed adjusted close) to
-   year-partitioned parquet via :class:`.storage.PricesStorage`.
-6. Refines the security's ``delisting_date`` and the closed
+4. Writes the bar history to year-partitioned parquet via
+   :class:`.storage.PricesStorage`. The ``adjusted_close`` column is
+   the vendor-supplied value from ``/eod``.
+5. Refines the security's ``delisting_date`` and the closed
    ``security_tickers`` placeholder (inserted by 4a for delisted
    issuers without ISIN) to match the actual first/last trading
    days observed in ``/eod``.
+
+**Adjusted close strategy (per user directive 2026-05-09):** trust
+EODHD's ``adjusted_close`` for now and let ``/splits`` + ``/div`` be
+the authoritative CA inputs. Step 4c adds the daily-bulk updater and
+a ratio-drift sanity check that catches vendor bugs / ingestion gaps.
+Self-recomputation from raw + CA history (the CRSP-style engine in
+:mod:`.adjustments`) is built and tested but is deferred to a Phase-2
+audit pass; it is not on the daily hot path.
 
 This module is the single per-ticker unit of work. The CLI iterates
 over a roster of issuers; per-ticker errors are reported but do not
@@ -33,10 +39,8 @@ import polars as pl
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from equity_research.data.ingestion.eodhd.adjustments import recompute_adjusted_close
 from equity_research.data.ingestion.eodhd.ca_loader import (
     CaLoadStats,
-    fetch_adjustment_events,
     persist_corporate_actions,
 )
 from equity_research.data.ingestion.eodhd.client import EodhdClient
@@ -124,11 +128,8 @@ def ingest_prices_for_ticker(
     )
     session.flush()
 
-    events = fetch_adjustment_events(session, security_id=security.security_id)
-
     frame = _build_frame(security_id=security.security_id, ticker=ticker, bars=bars)
     if frame.height > 0:
-        frame = recompute_adjusted_close(frame, events)
         years_touched = storage.upsert_security(security_id=security.security_id, frame=frame)
     else:
         years_touched = []
@@ -201,8 +202,7 @@ def _build_frame(
             "low": [float(b.low) for b in bars],
             "close": [float(b.close) for b in bars],
             "volume": [b.volume for b in bars],
-            # placeholder; overwritten by recompute_adjusted_close
-            "adjusted_close": [float(b.close) for b in bars],
+            "adjusted_close": [float(b.adjusted_close) for b in bars],
         },
         schema=PRICES_SCHEMA,
     )

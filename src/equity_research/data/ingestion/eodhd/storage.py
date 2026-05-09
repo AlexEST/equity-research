@@ -73,17 +73,30 @@ class PricesStorage:
         """Read the full history for one security across all year files.
 
         Returns an empty frame if the security has no rows on disk.
+
+        Walks year directories explicitly rather than relying on a glob
+        pattern: ``pl.scan_parquet`` glob handling on Windows treats
+        forward and back slashes inconsistently, and the file count
+        per security stays small enough that the per-file read cost is
+        negligible.
         """
         prices_dir = self._root / "prices_daily"
         if not prices_dir.exists():
             return _empty_frame()
-        # ``year=*/prices.parquet`` — let Polars discover the partitions.
-        glob = str(prices_dir / "year=*" / "prices.parquet")
-        try:
-            scan = pl.scan_parquet(glob)
-        except FileNotFoundError:
+        frames: list[pl.DataFrame] = []
+        for year_dir in sorted(prices_dir.iterdir()):
+            if not year_dir.is_dir() or not year_dir.name.startswith("year="):
+                continue
+            file_path = year_dir / "prices.parquet"
+            if not file_path.exists():
+                continue
+            year_frame = pl.read_parquet(file_path)
+            year_frame = year_frame.filter(pl.col("security_id") == security_id)
+            if year_frame.height > 0:
+                frames.append(year_frame)
+        if not frames:
             return _empty_frame()
-        return scan.filter(pl.col("security_id") == security_id).sort("date").collect()
+        return pl.concat(frames, how="vertical").sort("date")
 
     # ----- write -----
 
@@ -93,12 +106,14 @@ class PricesStorage:
         security_id: int,
         frame: pl.DataFrame,
     ) -> None:
-        """Replace this security's rows in the given year with ``frame``.
+        """Upsert this security's rows in the given year by ``date``.
 
         ``frame`` must follow :data:`PRICES_SCHEMA` and contain only
-        rows whose ``date`` falls inside ``year``. The existing year
-        file is read, this security's rows are dropped, then ``frame``
-        is concatenated and the result rewritten atomically.
+        rows whose ``date`` falls inside ``year``. Existing rows for
+        this security on dates that appear in ``frame`` are dropped;
+        rows on dates not in ``frame`` are preserved. This preserves
+        the daily-bulk pattern (one row per call) without erasing
+        backfilled history.
         """
         if frame.is_empty():
             return
@@ -106,7 +121,10 @@ class PricesStorage:
             frame = frame.cast(PRICES_SCHEMA, strict=True)
         existing = self.read_year(year)
         if existing.height > 0:
-            existing = existing.filter(pl.col("security_id") != security_id)
+            new_dates = frame["date"].to_list()
+            existing = existing.filter(
+                ~((pl.col("security_id") == security_id) & pl.col("date").is_in(new_dates))
+            )
         combined = pl.concat([existing, frame], how="vertical_relaxed")
         combined = combined.sort(["date", "security_id"])
         self._write_atomic(year, combined)
