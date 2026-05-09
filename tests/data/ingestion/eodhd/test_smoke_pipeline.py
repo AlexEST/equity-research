@@ -205,9 +205,7 @@ def test_rebrand_split_retroactive_adjustment(
                 httpx.Response(200, json=_eod_post_split()),
             ]
         )
-        mock.get("/splits/META.US").mock(
-            return_value=httpx.Response(200, json=_splits_payload())
-        )
+        mock.get("/splits/META.US").mock(return_value=httpx.Response(200, json=_splits_payload()))
         mock.get("/div/META.US").mock(return_value=httpx.Response(200, json=[]))
         mock.get("/eod-bulk-last-day/US").mock(
             side_effect=[
@@ -223,9 +221,7 @@ def test_rebrand_split_retroactive_adjustment(
             )
             db_session.flush()
 
-            meta = db_session.scalars(
-                sa.select(Security).where(Security.isin == SHARED_ISIN)
-            ).one()
+            meta = db_session.scalars(sa.select(Security).where(Security.isin == SHARED_ISIN)).one()
             assert meta.delisting_date is None
             assert universe_stats.delistings_recorded == 0
             assert universe_stats.ticker_changes_recorded == 1

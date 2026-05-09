@@ -174,13 +174,9 @@ def test_load_universe_rebrand_does_not_delist_active_security(
             ]
         )
         with EodhdClient(eodhd_settings) as client:
-            stats = load_universe(
-                db_session, client=client, exchange_group="US", as_of=AS_OF
-            )
+            stats = load_universe(db_session, client=client, exchange_group="US", as_of=AS_OF)
 
-    meta = db_session.scalars(
-        sa.select(Security).where(Security.isin == shared_isin)
-    ).one()
+    meta = db_session.scalars(sa.select(Security).where(Security.isin == shared_isin)).one()
     assert meta.delisting_date is None
     assert meta.delisting_reason is None
     assert stats.delistings_recorded == 0
@@ -267,9 +263,7 @@ def test_load_universe_rebrand_is_idempotent(
                 force_refresh=True,
             )
 
-    meta = db_session.scalars(
-        sa.select(Security).where(Security.isin == shared_isin)
-    ).one()
+    meta = db_session.scalars(sa.select(Security).where(Security.isin == shared_isin)).one()
     assert meta.delisting_date is None
     assert second.ticker_changes_recorded == 0
 

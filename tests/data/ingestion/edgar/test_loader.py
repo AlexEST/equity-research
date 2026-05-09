@@ -177,9 +177,7 @@ def test_ingest_closes_orphaned_ticker_on_rebrand(
             side_effect=[
                 httpx.Response(
                     200,
-                    json=submissions_payload(
-                        cik=TEST_CIK, tickers=("TST",), exchanges=("NASDAQ",)
-                    ),
+                    json=submissions_payload(cik=TEST_CIK, tickers=("TST",), exchanges=("NASDAQ",)),
                 ),
                 httpx.Response(
                     200,

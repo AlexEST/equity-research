@@ -197,9 +197,7 @@ def _upsert_symbol(
             # retired code are recoverable from the ``ticker_change``
             # CA payload and from per-ticker /eod once a future pull
             # is wired for that code.
-            _close_active_ticker(
-                session, security, ticker=symbol.code, today=today, stats=stats
-            )
+            _close_active_ticker(session, security, ticker=symbol.code, today=today, stats=stats)
             if _record_ticker_change(
                 session,
                 security_id=security.security_id,
