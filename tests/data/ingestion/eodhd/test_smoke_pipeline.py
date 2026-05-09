@@ -185,7 +185,7 @@ def _bulk_day_after_split() -> list[dict[str, object]]:
     ]
 
 
-def test_pipeline_seals_rebrand_repull_and_pit_invariants(
+def test_rebrand_split_retroactive_adjustment(
     db_session: Session,
     tmp_path: Path,
 ) -> None:

@@ -22,6 +22,20 @@ The project ships in numbered, reviewed steps. Don't pull scope from later steps
 
 When the user says "этап N" / "step N", map to this table. Each step lands as one or a few commits with tests + docs.
 
+## Data layer invariants (sealed by smoke test test_rebrand_split_retroactive_adjustment)
+
+The data layer guarantees the following invariants. Any change must preserve them, and the smoke test verifies them on each CI run.
+
+1. **Active securities stay active across rebrands.** When a vendor ships a delisted ticker whose ISIN matches an active security, that security is NOT marked as delisted; instead a ticker_change CA is recorded.
+
+2. **Persisted prices stay consistent with corporate actions.** When a CA's effective_date falls in any bulk window, the affected ticker's full price history is re-pulled to ensure persisted adjusted_close matches the current vendor adjustment basis.
+
+3. **PIT ticker lookups work for any date in the data range.** valid_from on SecurityTicker reflects either first known filing date (EDGAR) or first bar date (EODHD prices), not ingestion date.
+
+4. **Re-ingestion is idempotent.** Re-running any loader on previously-ingested data does not crash and does not corrupt history.
+
+These invariants are non-negotiable. If a future change breaks any, the smoke test fails CI. Do not weaken these to make tests pass — fix the underlying issue.
+
 ## Tech stack and conventions
 
 - Python 3.12, [uv](https://github.com/astral-sh/uv) for dependency management.
