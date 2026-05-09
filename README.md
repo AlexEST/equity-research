@@ -30,7 +30,8 @@ The project is built in checkpointed steps; each step is reviewed before moving 
 | 5c-iii-A | Returns core (daily portfolio aggregation + weight drift) | done |
 | 5c-iii-B | Risk-free rates (Flat + FRED 3M T-bill via fredapi) + BacktestResults metrics (Sharpe, Sortino, max DD, Calmar) | done |
 | 5c-iii-C | Backtester engine (full pipeline composition) | done |
-| 5d+ | Walk-forward / purged k-fold validation, reporting | pending |
+| 5d | Walk-forward validation (expanding + rolling; embargo; runner) | done |
+| 5e+ | Purged k-fold validation, reporting / tearsheet | pending |
 
 Vendor strategy and the rationale for self-recomputed adjusted close
 live in [docs/data-sources.md](docs/data-sources.md).
