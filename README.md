@@ -24,7 +24,8 @@ The project is built in checkpointed steps; each step is reviewed before moving 
 | 3 | SEC EDGAR fundamentals ingestion (rate-limited, point-in-time) | done |
 | 4 | EODHD daily prices + corporate actions + survivorship-free universe + sanity reports | done |
 | 5a | Universe construction (criteria + optional top-N + Russell-style buffer band) | done |
-| 5b+ | Rebalance scheduling, vectorized cross-sectional backtester, walk-forward / purged k-fold validation, reporting | pending |
+| 5b | Rebalance scheduling (NYSE calendar; daily/weekly/monthly/quarterly) | done |
+| 5c+ | Vectorized cross-sectional backtester, walk-forward / purged k-fold validation, reporting | pending |
 
 Vendor strategy and the rationale for self-recomputed adjusted close
 live in [docs/data-sources.md](docs/data-sources.md).

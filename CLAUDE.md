@@ -19,7 +19,8 @@ The project ships in numbered, reviewed steps. Don't pull scope from later steps
 | 4b | EODHD per-ticker prices + splits + dividends; vendor adjusted close in parquet at year=Y/prices.parquet | done |
 | 4c | EODHD bulk-daily updater + ratio-drift sanity + EDGAR-internal sanity (CSV reports) | done |
 | 5a | Universe construction (criteria + optional top-N + buffer band; PIT-correct via UniverseDataReader) | done |
-| 5b+ | Rebalance scheduling, vectorized backtester, walk-forward / purged k-fold validation, reporting | pending |
+| 5b | Rebalance scheduling (NYSE calendar; daily/weekly/monthly/quarterly; BacktestConfig with execution_lag_days) | done |
+| 5c+ | Vectorized backtester, walk-forward / purged k-fold validation, reporting | pending |
 
 When the user says "этап N" / "step N", map to this table. Each step lands as one or a few commits with tests + docs.
 
