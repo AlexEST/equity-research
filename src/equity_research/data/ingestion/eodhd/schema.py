@@ -33,11 +33,16 @@ class ExchangeSymbol(_Strict):
     """
 
     code: str = Field(alias="Code")
-    name: str = Field(alias="Name")
-    country: str = Field(alias="Country")
+    # Real-world rows ship nulls in just about every column for
+    # legacy delisted issuers. Only ``code`` and ``exchange`` are
+    # truly required (the universe filter needs them); everything
+    # else falls back to None and gets dropped by the filter when
+    # missing.
+    name: str | None = Field(alias="Name", default=None)
+    country: str | None = Field(alias="Country", default=None)
     exchange: str = Field(alias="Exchange")
-    currency: str = Field(alias="Currency")
-    type: str = Field(alias="Type")
+    currency: str | None = Field(alias="Currency", default=None)
+    type: str | None = Field(alias="Type", default=None)
     isin: str | None = Field(alias="Isin", default=None)
 
 

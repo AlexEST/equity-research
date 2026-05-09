@@ -179,7 +179,7 @@ class SecurityTicker(Base):
         sa.ForeignKey("securities.security_id", ondelete="CASCADE"),
         index=True,
     )
-    ticker: Mapped[str] = mapped_column(sa.String(10), index=True)
+    ticker: Mapped[str] = mapped_column(sa.String(20), index=True)
     valid_from: Mapped[date] = mapped_column(sa.Date)
     valid_to: Mapped[date | None] = mapped_column(sa.Date, nullable=True)
 

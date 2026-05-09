@@ -78,6 +78,12 @@ class UniverseLoadStats:
     delistings_recorded: int = 0
     ticker_changes_recorded: int = 0
     skipped_duplicate_isin: list[str] = field(default_factory=list)
+    # Real EODHD data ships multiple tickers (warrants, preferred
+    # classes) sharing a single ISIN -> they resolve to the same
+    # security_id. The schema (GIST exclude) allows only one open
+    # SecurityTicker per security, so we skip the secondary class
+    # rather than crash. The dropped codes are recorded for audit.
+    skipped_multi_class_codes: list[str] = field(default_factory=list)
 
 
 def filter_symbols(symbols: Iterable[ExchangeSymbol]) -> list[ExchangeSymbol]:
@@ -318,14 +324,31 @@ def _ensure_active_ticker(
     Does not close stale tickers (a ticker rename is detected when EODHD
     ships a different ``Code`` for the same ISIN — handled separately).
     """
-    has_open = session.scalars(
+    has_open_same_code = session.scalars(
         sa.select(SecurityTicker)
         .where(SecurityTicker.security_id == security.security_id)
         .where(SecurityTicker.ticker == symbol.code)
         .where(SecurityTicker.valid_to.is_(None))
     ).one_or_none()
-    if has_open is not None:
+    if has_open_same_code is not None:
         return
+
+    # Schema invariant: GIST exclude allows only ONE open
+    # SecurityTicker per security_id. Real EODHD data resolves
+    # multi-class issuers (warrant + common, preferred + common
+    # sharing an ISIN) to a single security_id; the secondary class
+    # would collide with the existing open interval. Skip and
+    # record for audit.
+    has_other_open = session.scalars(
+        sa.select(SecurityTicker.security_ticker_id)
+        .where(SecurityTicker.security_id == security.security_id)
+        .where(SecurityTicker.valid_to.is_(None))
+        .limit(1)
+    ).first()
+    if has_other_open is not None:
+        stats.skipped_multi_class_codes.append(symbol.code)
+        return
+
     session.add(
         SecurityTicker(
             security_id=security.security_id,
