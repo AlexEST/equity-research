@@ -1,4 +1,10 @@
-"""DB+parquet integration test for the bulk daily updater + drift check."""
+"""DB+parquet integration test for the bulk daily updater.
+
+The bulk loader now re-pulls per-ticker history whenever a known CA
+falls in the gap between the previously persisted bar and the bulk
+bar (rather than checking the adjusted/raw price ratio, which had a
+false negative on the exact split scenario it claimed to catch).
+"""
 
 from __future__ import annotations
 
@@ -139,89 +145,23 @@ def test_bulk_appends_matched_and_skips_unknown(
     assert stats.matched_rows == 1
     assert stats.rows_skipped_no_ticker == 1
     assert stats.securities_updated == 1
+    assert stats.repull_events == []
 
     history = storage.read_security(aapl.security_id)
     assert history.height == 1
     assert history["close"].to_list() == [251.0]
 
 
-def test_bulk_drift_warning_without_ca(
+def test_bulk_retroactive_split_triggers_repull(
     db_session: Session,
     tmp_path: Path,
 ) -> None:
-    """A 4-for-1 split shows up in the bulk row but no CA is recorded
-    yet — the drift check should flag it."""
+    """A stock_split CA recorded for the bulk day means the vendor has
+    re-adjusted older bars in their database. Our parquet still holds
+    the pre-split ``adjusted_close`` for yesterday — re-pull /eod for
+    that ticker so the persisted history matches the vendor."""
     settings = _settings(tmp_path)
-    aapl = _seed_security(db_session, ticker="AAPL")
-
-    storage = PricesStorage(settings.parquet_dir)
-    # Yesterday: ratio 1.0 (close 500, adj 500)
-    _seed_yesterday_bar(
-        storage,
-        security_id=aapl.security_id,
-        ticker="AAPL",
-        bar_date=date(2026, 5, 8),
-        close=500.0,
-        adjusted_close=500.0,
-    )
-
-    # Today's bulk row has the post-split close + the vendor adjusted that
-    # implies a 0.25 factor across history. Ratio shifts from 1.0 to 1.0
-    # — wait, vendor adj_close on today equals close on today (no future
-    # CA). So in the bulk row the ratio is 1.0, same as yesterday. The
-    # drift check looks at adj/close per row; we need a scenario where
-    # today's vendor-side adj differs from yesterday's persisted adj.
-    # The realistic shape: vendor *retroactively* re-adjusts yesterday's
-    # close in tomorrow's bulk because today's split changed it. We
-    # simulate that by having today's bulk row carry close=125, adj=125
-    # (post-split) AND yesterday's persisted row stays at close=500,
-    # adj=500. The check compares yesterday's stored ratio (1.0) to
-    # today's bulk ratio (1.0) — also no drift. So drift detection
-    # really fires when vendor-side adj on today disagrees with raw
-    # close on today by more than the trivial factor. To produce a
-    # warning we ship today's row with mismatched adj/close.
-    payload = [
-        {
-            "code": "AAPL",
-            "exchange_short_name": "US",
-            "date": "2026-05-09",
-            "open": 125.0,
-            "high": 127.0,
-            "low": 124.0,
-            "close": 125.0,
-            "adjusted_close": 130.0,  # ratio 1.04 vs yesterday 1.0
-            "volume": 30000000,
-        },
-    ]
-    with respx.mock(base_url=settings.eodhd_base_url) as mock:
-        mock.get("/eod-bulk-last-day/US").mock(return_value=_bulk_response(payload))
-        with EodhdClient(settings) as client:
-            stats = ingest_bulk_day(
-                db_session,
-                client=client,
-                storage=storage,
-                exchange_group="US",
-                drift_report_dir=tmp_path / "reports",
-            )
-
-    assert len(stats.drift_warnings) == 1
-    warning = stats.drift_warnings[0]
-    assert warning.ticker == "AAPL"
-    assert warning.bar_date == date(2026, 5, 9)
-    assert warning.drift > 0.001
-    # CSV report written
-    csv_files = list((tmp_path / "reports").glob("drift_*.csv"))
-    assert len(csv_files) == 1
-
-
-def test_bulk_drift_suppressed_when_ca_explains_gap(
-    db_session: Session,
-    tmp_path: Path,
-) -> None:
-    """A recorded stock_split between yesterday and today should
-    suppress the drift warning."""
-    settings = _settings(tmp_path)
-    aapl = _seed_security(db_session, ticker="AAPL")
+    aapl = _seed_security(db_session, ticker="AAPL", exchange="NASDAQ")
 
     db_session.add(
         CorporateAction(
@@ -245,7 +185,7 @@ def test_bulk_drift_suppressed_when_ca_explains_gap(
         adjusted_close=500.0,
     )
 
-    payload = [
+    bulk_payload = [
         {
             "code": "AAPL",
             "exchange_short_name": "US",
@@ -254,12 +194,103 @@ def test_bulk_drift_suppressed_when_ca_explains_gap(
             "high": 127.0,
             "low": 124.0,
             "close": 125.0,
-            "adjusted_close": 130.0,
+            "adjusted_close": 125.0,
+            "volume": 30000000,
+        },
+    ]
+    # Vendor's authoritative /eod after re-adjustment: yesterday's
+    # adjusted_close has been pulled to 125, today's stays at 125.
+    eod_payload = [
+        {
+            "date": "2026-05-08",
+            "open": 500.0,
+            "high": 510.0,
+            "low": 495.0,
+            "close": 500.0,
+            "adjusted_close": 125.0,
+            "volume": 1000,
+        },
+        {
+            "date": "2026-05-09",
+            "open": 125.0,
+            "high": 127.0,
+            "low": 124.0,
+            "close": 125.0,
+            "adjusted_close": 125.0,
+            "volume": 30000000,
+        },
+    ]
+    splits_payload = [{"date": "2026-05-09", "split": "4.000000/1.000000"}]
+
+    with respx.mock(base_url=settings.eodhd_base_url) as mock:
+        mock.get("/eod-bulk-last-day/US").mock(return_value=_bulk_response(bulk_payload))
+        mock.get("/eod/AAPL.US").mock(return_value=httpx.Response(200, json=eod_payload))
+        mock.get("/splits/AAPL.US").mock(return_value=httpx.Response(200, json=splits_payload))
+        mock.get("/div/AAPL.US").mock(return_value=httpx.Response(200, json=[]))
+        with EodhdClient(settings) as client:
+            stats = ingest_bulk_day(
+                db_session,
+                client=client,
+                storage=storage,
+                exchange_group="US",
+                report_dir=tmp_path / "reports",
+            )
+
+    assert len(stats.repull_events) == 1
+    event = stats.repull_events[0]
+    assert event.ticker == "AAPL"
+    assert event.bar_date == date(2026, 5, 9)
+    assert event.ca_action_type == CorporateActionType.stock_split.value
+    assert event.ca_effective_date == date(2026, 5, 9)
+    assert event.bars_after_repull == 2
+
+    # Yesterday's adjusted_close is now the vendor's re-adjusted value.
+    history = storage.read_security(aapl.security_id).sort("date")
+    assert history.height == 2
+    yesterday = history.filter(pl.col("date") == date(2026, 5, 8))
+    assert yesterday["close"].to_list() == [500.0]
+    assert yesterday["adjusted_close"].to_list() == [125.0]
+
+    # Audit CSV is written stamped with the bulk day.
+    csv_files = list((tmp_path / "reports").glob("repull_*.csv"))
+    assert len(csv_files) == 1
+    assert csv_files[0].name == "repull_2026-05-09.csv"
+
+
+def test_bulk_normal_day_does_not_repull(
+    db_session: Session,
+    tmp_path: Path,
+) -> None:
+    """No CA in the gap → no re-pull is triggered, even if the prior
+    bar had a non-trivial adj/close ratio."""
+    settings = _settings(tmp_path)
+    aapl = _seed_security(db_session, ticker="AAPL", exchange="NASDAQ")
+
+    storage = PricesStorage(settings.parquet_dir)
+    _seed_yesterday_bar(
+        storage,
+        security_id=aapl.security_id,
+        ticker="AAPL",
+        bar_date=date(2026, 5, 8),
+        close=250.0,
+        adjusted_close=240.0,
+    )
+
+    bulk_payload = [
+        {
+            "code": "AAPL",
+            "exchange_short_name": "US",
+            "date": "2026-05-09",
+            "open": 251.0,
+            "high": 253.0,
+            "low": 250.0,
+            "close": 252.0,
+            "adjusted_close": 252.0,
             "volume": 30000000,
         },
     ]
     with respx.mock(base_url=settings.eodhd_base_url) as mock:
-        mock.get("/eod-bulk-last-day/US").mock(return_value=_bulk_response(payload))
+        mock.get("/eod-bulk-last-day/US").mock(return_value=_bulk_response(bulk_payload))
         with EodhdClient(settings) as client:
             stats = ingest_bulk_day(
                 db_session,
@@ -268,7 +299,9 @@ def test_bulk_drift_suppressed_when_ca_explains_gap(
                 exchange_group="US",
             )
 
-    assert stats.drift_warnings == []
+    assert stats.repull_events == []
+    history = storage.read_security(aapl.security_id).sort("date")
+    assert history.height == 2
 
 
 def test_bulk_only_targets_active_security_tickers(

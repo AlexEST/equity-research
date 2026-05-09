@@ -3,29 +3,43 @@
 One ``GET /eod-bulk-last-day/{EXCHANGE_GROUP}`` call returns the
 latest-day bars for every security on the exchange (~50k rows for US).
 We filter to securities with an active ``SecurityTicker``, append each
-matched row to the year-partitioned parquet, and run a ratio-drift
-sanity check that flags suspicious adjusted/raw movements.
+matched row to the year-partitioned parquet, and trigger a per-ticker
+re-pull for any security whose corporate-action history has an entry
+in the gap between the previously persisted bar and the bulk day.
+
+Why re-pull instead of an adj/close ratio drift check?
+
+* On a real split day, vendor ``adjusted_close`` ≈ ``close`` for both
+  the previously persisted row (no future events at the time of write)
+  and the bulk row, so a ratio-based check has a false negative on the
+  exact event it was meant to catch.
+* The vendor *retroactively* re-adjusts older bars after a split. The
+  parquet stays out of sync with the vendor's authoritative adjustment
+  series until we re-fetch ``/eod`` per ticker. Forcing a re-pull
+  whenever a CA falls in the gap is the simplest way to keep persisted
+  history aligned.
+
+Cost is bounded: only securities with a known CA in the gap re-pull,
+which for US is on the order of "splits + dividends per day across the
+universe". A CSV record of every triggered re-pull is written to the
+report directory for operator audit.
 
 What this module does **not** do:
 
-* It does not auto-trigger per-ticker re-fetch of ``/eod`` history
-  when a drift warning fires. Drift is logged + written to the report;
-  a follow-up ``--mode prices --ticker X --refresh`` is the manual
-  remediation. Auto-triggering would inflate quota use on noisy days.
 * It does not insert securities. The bulk endpoint may return rows
   whose ``code`` is not in our ``security_tickers`` (delisted,
   filtered out by the universe scope, etc.); those are silently
   skipped and counted in ``rows_skipped_no_ticker``.
-
-The sanity check tolerance (0.1%) was set per user directive
-2026-05-09; tune via :func:`ingest_bulk_day` ``drift_tolerance``.
+* It does not detect *unrecorded* retroactive vendor re-adjustments
+  (the vendor re-adjusts old bars but no new CA is shipped). That is
+  out of scope for the MVP.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 import polars as pl
@@ -34,6 +48,7 @@ from sqlalchemy.orm import Session
 
 from equity_research.data.ingestion.eodhd.client import EodhdClient
 from equity_research.data.ingestion.eodhd.parser import parse_bulk_bars
+from equity_research.data.ingestion.eodhd.prices_loader import ingest_prices_for_ticker
 from equity_research.data.ingestion.eodhd.schema import BulkBar
 from equity_research.data.ingestion.eodhd.storage import PRICES_SCHEMA, PricesStorage
 from equity_research.data.ingestion.eodhd.universe import ALLOWED_EXCHANGES
@@ -47,18 +62,20 @@ from equity_research.logging import get_logger
 
 _log = get_logger(__name__)
 
-DEFAULT_DRIFT_TOLERANCE = 0.001  # 0.1%
-_MIN_HISTORY_FOR_DRIFT = 2  # need today's bar + at least one prior bar
+_REPULL_TRIGGERING_ACTIONS: tuple[str, ...] = (
+    CorporateActionType.stock_split.value,
+    CorporateActionType.cash_dividend.value,
+)
 
 
 @dataclass(frozen=True, slots=True)
-class DriftWarning:
+class RepullEvent:
     security_id: int
     ticker: str
     bar_date: date
-    previous_ratio: float
-    today_ratio: float
-    drift: float
+    ca_action_type: str
+    ca_effective_date: date
+    bars_after_repull: int
 
 
 @dataclass
@@ -67,7 +84,7 @@ class BulkLoadStats:
     matched_rows: int = 0
     rows_skipped_no_ticker: int = 0
     securities_updated: int = 0
-    drift_warnings: list[DriftWarning] = field(default_factory=list)
+    repull_events: list[RepullEvent] = field(default_factory=list)
 
 
 def ingest_bulk_day(
@@ -77,11 +94,12 @@ def ingest_bulk_day(
     storage: PricesStorage,
     exchange_group: str = "US",
     bulk_date: date | None = None,
-    drift_tolerance: float = DEFAULT_DRIFT_TOLERANCE,
-    drift_report_dir: Path | None = None,
+    report_dir: Path | None = None,
     force_refresh: bool = False,
 ) -> BulkLoadStats:
-    """Pull bulk last-day, append matched rows to parquet, run drift check.
+    """Pull bulk last-day, append matched rows to parquet, and re-pull
+    per-ticker history for any security with a corporate action in the
+    gap between the previously persisted bar and the bulk bar.
 
     ``bulk_date`` lets the caller pin a specific session (for backfill
     of a missed day); default is whatever EODHD considers "latest".
@@ -113,7 +131,15 @@ def ingest_bulk_day(
         skipped_no_ticker=stats.rows_skipped_no_ticker,
     )
 
-    # Group bars by security_id so we can write one upsert per ticker.
+    # Identify candidates BEFORE upsert: the upsert overwrites the
+    # date row in parquet, but we need the *previously* persisted bar's
+    # date to bound the CA window.
+    candidates = _select_repull_candidates(
+        session=session,
+        storage=storage,
+        matched=matched,
+    )
+
     by_security: dict[int, list[BulkBar]] = {}
     for security_id, bar in matched:
         by_security.setdefault(security_id, []).append(bar)
@@ -124,23 +150,47 @@ def ingest_bulk_day(
             storage.upsert_security(security_id=security_id, frame=frame)
             stats.securities_updated += 1
 
-    # Ratio-drift sanity check
-    drift_warnings = _check_drift(
-        session=session,
-        storage=storage,
-        matched=matched,
-        tolerance=drift_tolerance,
-    )
-    stats.drift_warnings = drift_warnings
+    for security_id, bar, ca in candidates:
+        primary_exchange = session.scalar(
+            sa.select(Security.primary_exchange).where(Security.security_id == security_id)
+        )
+        if primary_exchange is None:
+            continue
+        repull_stats = ingest_prices_for_ticker(
+            session,
+            client=client,
+            storage=storage,
+            ticker=bar.code,
+            exchange_group=exchange_group,
+            primary_exchange=primary_exchange,
+            force_refresh=True,
+        )
+        stats.repull_events.append(
+            RepullEvent(
+                security_id=security_id,
+                ticker=bar.code,
+                bar_date=bar.date,
+                ca_action_type=ca.action_type,
+                ca_effective_date=ca.effective_date,
+                bars_after_repull=repull_stats.bars,
+            )
+        )
 
-    if drift_report_dir is not None and drift_warnings:
-        _write_drift_report(drift_warnings, dir_path=drift_report_dir)
+    if report_dir is not None and stats.repull_events:
+        _write_repull_report(stats.repull_events, dir_path=report_dir, bulk_date=bulk_date)
 
-    if drift_warnings:
-        _log.warning(
-            "eodhd.bulk.drift_warnings",
-            count=len(drift_warnings),
-            sample=[{"ticker": w.ticker, "drift": round(w.drift, 6)} for w in drift_warnings[:5]],
+    if stats.repull_events:
+        _log.info(
+            "eodhd.bulk.repull_triggered",
+            count=len(stats.repull_events),
+            sample=[
+                {
+                    "ticker": e.ticker,
+                    "ca": e.ca_action_type,
+                    "eff_date": e.ca_effective_date.isoformat(),
+                }
+                for e in stats.repull_events[:5]
+            ],
         )
 
     return stats
@@ -185,116 +235,83 @@ def _bars_to_frame(*, security_id: int, bars: list[BulkBar]) -> pl.DataFrame:
     )
 
 
-def _check_drift(
+def _select_repull_candidates(
     *,
     session: Session,
     storage: PricesStorage,
     matched: list[tuple[int, BulkBar]],
-    tolerance: float,
-) -> list[DriftWarning]:
-    """For each matched bar, compare today's adj/close ratio to the
-    previous bar's. Warn if the relative change exceeds ``tolerance``
-    and there is no corporate action recorded inside the gap.
+) -> list[tuple[int, BulkBar, CorporateAction]]:
+    """Flag securities whose CA history overlaps the gap between the
+    previously persisted bar and the bulk bar.
+
+    Pre-existing CAs older than the previously persisted bar are not
+    grounds for a re-pull — at the time the parquet was last refreshed
+    they were already accounted for.
     """
-    warnings: list[DriftWarning] = []
+    candidates: list[tuple[int, BulkBar, CorporateAction]] = []
     for security_id, bar in matched:
-        if bar.close == 0:
-            continue
         history = storage.read_security(security_id)
-        if history.height < _MIN_HISTORY_FOR_DRIFT:
-            continue
-        # The bar we just wrote is in `history`; pick the row immediately
-        # before it for the comparison.
-        before_today = history.filter(pl.col("date") < bar.date).sort("date")
+        before_today = history.filter(pl.col("date") < bar.date)
         if before_today.height == 0:
             continue
-        prev = before_today.tail(1).to_dicts()[0]
-        if prev["close"] == 0:
+        prev_date_value = before_today["date"].max()
+        if not isinstance(prev_date_value, date):
             continue
-        prev_ratio = float(prev["adjusted_close"]) / float(prev["close"])
-        today_ratio = float(bar.adjusted_close) / float(bar.close)
-        if prev_ratio == 0:
-            continue
-        drift = abs(today_ratio - prev_ratio) / prev_ratio
-        if drift <= tolerance:
-            continue
-        # Drift exceeds tolerance — is it explained by a CA in the gap?
-        gap_start = prev["date"]
-        gap_end = bar.date
-        explained = _has_ca_in_window(
+        ca = _find_triggering_ca(
             session,
             security_id=security_id,
-            after=gap_start,
-            up_to=gap_end,
+            after=prev_date_value,
+            up_to=bar.date,
         )
-        if explained:
-            continue
-        warnings.append(
-            DriftWarning(
-                security_id=security_id,
-                ticker=bar.code,
-                bar_date=bar.date,
-                previous_ratio=prev_ratio,
-                today_ratio=today_ratio,
-                drift=drift,
-            )
-        )
-    return warnings
+        if ca is not None:
+            candidates.append((security_id, bar, ca))
+    return candidates
 
 
-def _has_ca_in_window(
+def _find_triggering_ca(
     session: Session,
     *,
     security_id: int,
     after: date,
     up_to: date,
-) -> bool:
-    """``True`` iff a stock_split or cash_dividend exists for ``security_id``
-    with ``after < effective_date <= up_to``."""
-    count = session.scalar(
-        sa.select(sa.func.count(CorporateAction.action_id))
+) -> CorporateAction | None:
+    return session.scalars(
+        sa.select(CorporateAction)
         .where(CorporateAction.security_id == security_id)
         .where(CorporateAction.effective_date > after)
         .where(CorporateAction.effective_date <= up_to)
-        .where(
-            CorporateAction.action_type.in_(
-                [
-                    CorporateActionType.stock_split.value,
-                    CorporateActionType.cash_dividend.value,
-                ]
-            )
-        )
-    )
-    return bool(count and count > 0)
+        .where(CorporateAction.action_type.in_(_REPULL_TRIGGERING_ACTIONS))
+        .order_by(CorporateAction.effective_date.desc())
+        .limit(1)
+    ).first()
 
 
-def _write_drift_report(warnings: list[DriftWarning], *, dir_path: Path) -> Path:
+def _write_repull_report(
+    events: list[RepullEvent],
+    *,
+    dir_path: Path,
+    bulk_date: date | None,
+) -> Path:
     dir_path.mkdir(parents=True, exist_ok=True)
-    today = date.today().isoformat()
-    report_path = dir_path / f"drift_{today}.csv"
+    stamp = (bulk_date or events[0].bar_date).isoformat()
+    report_path = dir_path / f"repull_{stamp}.csv"
     rows = [
         {
-            "security_id": w.security_id,
-            "ticker": w.ticker,
-            "bar_date": w.bar_date.isoformat(),
-            "previous_ratio": round(w.previous_ratio, 8),
-            "today_ratio": round(w.today_ratio, 8),
-            "drift": round(w.drift, 8),
+            "security_id": e.security_id,
+            "ticker": e.ticker,
+            "bar_date": e.bar_date.isoformat(),
+            "ca_action_type": e.ca_action_type,
+            "ca_effective_date": e.ca_effective_date.isoformat(),
+            "bars_after_repull": e.bars_after_repull,
         }
-        for w in warnings
+        for e in events
     ]
     pl.DataFrame(rows).write_csv(report_path)
     return report_path
 
 
-# Re-exported for callers that want to construct a custom bulk-date.
-ONE_DAY = timedelta(days=1)
-
-
 __all__ = [
-    "DEFAULT_DRIFT_TOLERANCE",
-    "ONE_DAY",
     "BulkLoadStats",
-    "DriftWarning",
+    "RepullEvent",
     "ingest_bulk_day",
 ]

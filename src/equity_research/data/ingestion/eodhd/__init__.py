@@ -16,7 +16,7 @@ See ``docs/data-sources.md`` for the vendor decision and endpoint catalog.
 
 from equity_research.data.ingestion.eodhd.bulk_loader import (
     BulkLoadStats,
-    DriftWarning,
+    RepullEvent,
     ingest_bulk_day,
 )
 from equity_research.data.ingestion.eodhd.client import EodhdClient, EodhdHTTPError
@@ -40,7 +40,6 @@ __all__ = [
     "SAMPLE_ROSTER",
     "BulkLoadStats",
     "Dividend",
-    "DriftWarning",
     "EodBar",
     "EodhdClient",
     "EodhdHTTPError",
@@ -49,6 +48,7 @@ __all__ = [
     "PricesIngestStats",
     "PricesIngestionError",
     "PricesStorage",
+    "RepullEvent",
     "SanityStats",
     "Split",
     "ingest_bulk_day",

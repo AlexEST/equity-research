@@ -8,8 +8,10 @@ Modes:
   + ``/div``; persist CAs to the bitemporal store and write
   year-partitioned parquet with vendor adjusted close.
 * ``--mode bulk`` (4c): one ``/eod-bulk-last-day/{GROUP}`` call ->
-  append today's bar for every active SecurityTicker; runs ratio-drift
-  sanity check and writes warnings to ``reports/drift_*.csv``.
+  append today's bar for every active SecurityTicker; for any security
+  with a known corporate action in the gap to the previously persisted
+  bar, re-pull per-ticker history (``/eod`` + ``/splits`` + ``/div``)
+  with ``force_refresh=True`` and record a row in ``reports/repull_*.csv``.
 * ``--mode sanity-edgar`` (4c): join EDGAR shares_outstanding facts
   against parquet prices and emit a CSV self-consistency report.
 
@@ -131,7 +133,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--reports-dir",
         type=Path,
         default=_DEFAULT_REPORTS_DIR,
-        help="Where bulk drift / sanity reports are written (default: ./reports).",
+        help="Where bulk re-pull / sanity reports are written (default: ./reports).",
     )
     return parser
 
@@ -325,15 +327,14 @@ def _print_bulk_summary(stats: BulkLoadStats) -> None:
         f"Bulk: fetched={stats.fetched_rows}, matched={stats.matched_rows}, "
         f"skipped (no ticker)={stats.rows_skipped_no_ticker}, "
         f"securities updated={stats.securities_updated}; "
-        f"drift warnings={len(stats.drift_warnings)}."
+        f"re-pulls triggered={len(stats.repull_events)}."
     )
-    if stats.drift_warnings:
-        for w in stats.drift_warnings[:10]:
-            print(
-                f"  drift {w.ticker:8s} {w.bar_date}: "
-                f"prev={w.previous_ratio:.6f} today={w.today_ratio:.6f} "
-                f"drift={w.drift:.4%}"
-            )
+    for e in stats.repull_events[:10]:
+        print(
+            f"  repull {e.ticker:8s} bar={e.bar_date} "
+            f"ca={e.ca_action_type} eff={e.ca_effective_date} "
+            f"bars={e.bars_after_repull}"
+        )
 
 
 def _print_sanity_summary(stats: SanityStats) -> None:
@@ -356,7 +357,7 @@ def _run_bulk(args: argparse.Namespace) -> int:
                 storage=storage,
                 exchange_group=args.exchange_group,
                 bulk_date=bulk_date,
-                drift_report_dir=args.reports_dir,
+                report_dir=args.reports_dir,
                 force_refresh=args.refresh,
             )
     except EodhdHTTPError as exc:

@@ -62,12 +62,19 @@ to build the column we read. Self-recomputation introduces a chain
 where bugs in our engine are indistinguishable from upstream changes;
 trusting the vendor and policing drift is simpler and faster to ship.
 
-**Drift policing (step 4c):** every daily bulk update runs a sanity
-check on each ticker — today's `adjusted_close / close` ratio versus
-yesterday's. A change greater than 0.1% with no new corporate action
-recorded for that day is logged as a warning (and emitted to a CSV
-report under `reports/`). This catches vendor bugs and ingestion
-gaps without requiring us to maintain a parallel adjustment engine.
+**Re-pull on CA (step 4c):** every daily bulk update flags securities
+whose corporate-action history has an entry between the previously
+persisted bar's date and the bulk bar's date, and re-pulls per-ticker
+`/eod` + `/splits` + `/div` (with `force_refresh=True`) for those
+tickers. The vendor retroactively re-adjusts older bars after a CA;
+re-pulling keeps our parquet aligned with the vendor's authoritative
+adjustment series. A row per re-pull is recorded in
+`reports/repull_<bulk_date>.csv` for operator audit. Cost is bounded
+by the count of CAs across the universe per day (~tens to hundreds).
+The earlier `adjusted_close / close` ratio drift check was replaced
+because on a real split day vendor `adjusted_close` ≈ `close` on both
+sides of the gap, so the ratio is invariant and the check would
+silently miss the case it was meant to catch.
 
 **Phase 2 (deferred):** the CRSP-style backward-adjustment engine is
 implemented and tested in
