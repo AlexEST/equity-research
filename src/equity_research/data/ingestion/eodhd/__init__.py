@@ -15,18 +15,32 @@ See ``docs/data-sources.md`` for the vendor decision and endpoint catalog.
 """
 
 from equity_research.data.ingestion.eodhd.client import EodhdClient, EodhdHTTPError
+from equity_research.data.ingestion.eodhd.prices_loader import (
+    PricesIngestionError,
+    PricesIngestStats,
+    ingest_prices_for_ticker,
+)
+from equity_research.data.ingestion.eodhd.sample_roster import SAMPLE_ROSTER, EodhdIssuer
 from equity_research.data.ingestion.eodhd.schema import (
     Dividend,
     EodBar,
     ExchangeSymbol,
     Split,
 )
+from equity_research.data.ingestion.eodhd.storage import PRICES_SCHEMA, PricesStorage
 
 __all__ = [
+    "PRICES_SCHEMA",
+    "SAMPLE_ROSTER",
     "Dividend",
     "EodBar",
     "EodhdClient",
     "EodhdHTTPError",
+    "EodhdIssuer",
     "ExchangeSymbol",
+    "PricesIngestStats",
+    "PricesIngestionError",
+    "PricesStorage",
     "Split",
+    "ingest_prices_for_ticker",
 ]

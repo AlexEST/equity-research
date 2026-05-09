@@ -114,6 +114,70 @@ dividends, ~30y of history): expect ~24 calls (3 per ticker, each
 returning the full history in one response). Universe pull is 2 calls
 per exchange group regardless of size.
 
+## Adjusted-close algorithm (step 4b)
+
+CRSP-style backward adjustment. For bar at trading day ``t``:
+
+```
+adj_close[t] = close[t] * ∏ f_e
+```
+
+over corporate-action events ``e`` whose effective_date is **strictly
+greater** than ``t`` (the ex-date itself does not receive the factor —
+its raw close already trades at the post-event price).
+
+Per-event factors:
+
+* **stock_split** with EODHD ratio ``ratio_to / ratio_from`` (e.g. a
+  4-for-1 has ``ratio_to=4``, ``ratio_from=1``):
+  ``f = ratio_from / ratio_to``  (e.g. 0.25 for a 4-for-1).
+* **cash_dividend** with amount ``D`` (the as-paid USD/share value
+  from EODHD's ``unadjustedValue``) and pre-event close ``P`` (close of
+  the trading day immediately before the dividend's ex-date):
+  ``f = 1 - D / P``.
+
+Events of other types (spinoffs, mergers, name changes) currently do
+not affect adjusted close — those are stored in ``corporate_actions``
+for provenance, but step 4b only consumes the two CA types listed.
+
+The implementation in
+[`adjustments.py`](../src/equity_research/data/ingestion/eodhd/adjustments.py)
+walks bars in reverse chronological order with a single accumulator;
+complexity is O(N + M) for N bars and M events.
+
+Edge cases:
+
+* Cash dividend whose ex-date precedes the issuer's first known bar:
+  no pre-event close is available, so the event is skipped (the
+  caller can audit by joining ``corporate_actions`` against the
+  ``date`` column of the parquet output).
+* Pre-event close of zero: factor pinned to 1.0 to avoid spurious
+  blow-ups; that itself is a data-quality flag worth investigating.
+
+## Parquet schema (step 4b)
+
+Layout::
+
+    {parquet_dir}/prices_daily/year={Y}/prices.parquet
+
+One file per calendar year, holding bars for every security that
+trades in that year. The schema (Polars):
+
+| Column | Type | Source |
+| ------ | ---- | ------ |
+| security_id | Int64 | resolved from `security_tickers` |
+| ticker | Utf8 | EODHD ``Code`` (e.g. AAPL, BRK-B) |
+| date | Date | EODHD ``date`` (ISO YYYY-MM-DD) |
+| open / high / low / close | Float64 | raw OHLC from `/eod` |
+| volume | Int64 | raw volume from `/eod` |
+| adjusted_close | Float64 | self-recomputed (see above) |
+
+EODHD's vendor-side ``adjusted_close`` is **not** persisted; it is
+fetched (so the on-disk JSON cache holds a complete copy of the API
+response) but discarded after parsing. Cross-validation against our
+recomputed value is a one-shot exercise during a backfill, not a
+stored relationship.
+
 ## Universe scope (step 4a)
 
 Per user directive 2026-05-09:

@@ -10,7 +10,9 @@ license = { text = "Proprietary" }
 dependencies = [
     "alembic>=1.13",
     "httpx>=0.27",
+    "polars>=1.9",
     "psycopg[binary]>=3.2",
+    "pyarrow>=17.0",
     "pydantic>=2.7",
     "pydantic-settings>=2.4",
     "sqlalchemy>=2.0",
