@@ -26,7 +26,8 @@ The project ships in numbered, reviewed steps. Don't pull scope from later steps
 | 5c-iii-B | Risk-free rates (FlatRateProvider, FredRateProvider) + BacktestResults dataclass with metrics (Sharpe / Sortino / max drawdown / Calmar) | done |
 | 5c-iii-C | Backtester engine (composes 5a/5b/5c-i/5c-ii/5c-iii-A/5c-iii-B); end-to-end integration test on synthetic data | done |
 | 5d | Walk-forward validation (expanding + rolling; embargo; runner) | done |
-| 5e+ | Purged k-fold validation, reporting / tearsheet | pending |
+| 5e | Reporting / tearsheet (Markdown + 3 PNG plots + CSV exports via matplotlib) | done |
+| 5f+ | Purged k-fold validation (deferred per user choice) | pending |
 
 When the user says "этап N" / "step N", map to this table. Each step lands as one or a few commits with tests + docs.
 
