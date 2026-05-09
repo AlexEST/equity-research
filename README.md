@@ -22,8 +22,11 @@ The project is built in checkpointed steps; each step is reviewed before moving 
 | 1 | Project bootstrap (tooling, package skeleton, logging/config, CI-ready) | done |
 | 2 | PostgreSQL schema + migrations (bitemporal fundamentals, securities, corporate actions, universe membership) | done |
 | 3 | SEC EDGAR fundamentals ingestion (rate-limited, point-in-time) | done |
-| 4 | Finazon daily price ingestion + corporate-action detection | pending |
+| 4 | EODHD daily prices + corporate actions + survivorship-free universe | in progress (4a done, 4b/4c pending) |
 | 5+ | Universe construction, vectorized cross-sectional backtester, walk-forward / purged k-fold validation, reporting | pending |
+
+Vendor strategy and the rationale for self-recomputed adjusted close
+live in [docs/data-sources.md](docs/data-sources.md).
 
 ## Tech stack
 

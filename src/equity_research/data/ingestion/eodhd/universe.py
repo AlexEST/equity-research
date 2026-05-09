@@ -1,0 +1,347 @@
+"""Universe loader: EODHD symbol lists → ``securities`` + ``security_tickers``.
+
+The All World Extended plan exposes one ticker list per exchange group
+(e.g. ``"US"``) with two disjoint slices: active (``?delisted=0``) and
+delisted (``?delisted=1``). For a survivorship-bias-free universe we
+need both, merged.
+
+What this module does **not** do (yet):
+
+* It does not pull a precise ``delisting_date`` per row — the
+  exchange-symbol-list response carries no per-row date. We mark rows
+  from the delisted slice with ``delisting_date = today()`` as a
+  placeholder; the real delisting date is recovered later from the
+  ``/eod`` last-bar in step 4b (per-ticker prices).
+* It does not assign issuers to a named ``Universe`` (Russell 1000 etc.);
+  that's the construction step (step 5).
+
+Filter on this slice (per user directive 2026-05-09): ``Common Stock``
+and ``Preferred Stock`` on NYSE / NASDAQ / AMEX. PINK / OTC / BATS and
+funds/ETFs are dropped before any DB write.
+
+Idempotency: re-running the loader against the same EODHD snapshot is a
+no-op. Re-running after the snapshot changes (new IPOs, new delistings,
+ticker renames) only writes the deltas.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
+from equity_research.data.ingestion.eodhd.client import EodhdClient
+from equity_research.data.ingestion.eodhd.parser import parse_exchange_symbols
+from equity_research.data.ingestion.eodhd.schema import ExchangeSymbol
+from equity_research.data.storage.models import (
+    AssetType,
+    DelistingReason,
+    Security,
+    SecurityTicker,
+)
+from equity_research.logging import get_logger
+
+_log = get_logger(__name__)
+
+ALLOWED_EXCHANGES: frozenset[str] = frozenset({"NYSE", "NASDAQ", "AMEX"})
+ALLOWED_TYPES: frozenset[str] = frozenset({"Common Stock", "Preferred Stock"})
+
+_TYPE_TO_ASSET_TYPE = {
+    "Common Stock": AssetType.common_stock,
+    "Preferred Stock": AssetType.preferred_stock,
+}
+
+_ONE_DAY = timedelta(days=1)
+
+
+@dataclass
+class UniverseLoadStats:
+    """Counters returned by :func:`load_universe` for telemetry."""
+
+    fetched_active: int = 0
+    fetched_delisted: int = 0
+    after_filter: int = 0
+    securities_inserted: int = 0
+    securities_updated: int = 0
+    tickers_inserted: int = 0
+    tickers_closed: int = 0
+    delistings_recorded: int = 0
+    skipped_duplicate_isin: list[str] = field(default_factory=list)
+
+
+def filter_symbols(symbols: Iterable[ExchangeSymbol]) -> list[ExchangeSymbol]:
+    """Drop rows outside our universe scope.
+
+    Filters per the step-4a directive: Common Stock + Preferred Stock,
+    NYSE / NASDAQ / AMEX only.
+    """
+    return [s for s in symbols if s.type in ALLOWED_TYPES and s.exchange in ALLOWED_EXCHANGES]
+
+
+def load_universe(
+    session: Session,
+    *,
+    client: EodhdClient,
+    exchange_group: str = "US",
+    as_of: date | None = None,
+    force_refresh: bool = False,
+) -> UniverseLoadStats:
+    """Fetch active + delisted symbols, filter, and upsert to the DB.
+
+    ``as_of`` is the date stamped on newly-opened ticker intervals and on
+    placeholder ``delisting_date`` values; it defaults to today (UTC).
+    Pass an explicit value in tests for reproducible writes.
+
+    The session is committed by the caller. This function only stages
+    inserts/updates and flushes within an inner ``session.begin_nested``
+    so that a failure on row N does not leave rows 1..N-1 dangling.
+    """
+    today = as_of or date.today()
+    stats = UniverseLoadStats()
+
+    active_raw = client.fetch_exchange_symbols(
+        exchange_group, delisted=False, force_refresh=force_refresh
+    )
+    delisted_raw = client.fetch_exchange_symbols(
+        exchange_group, delisted=True, force_refresh=force_refresh
+    )
+    stats.fetched_active = len(active_raw)
+    stats.fetched_delisted = len(delisted_raw)
+
+    active = filter_symbols(parse_exchange_symbols(active_raw))
+    delisted = filter_symbols(parse_exchange_symbols(delisted_raw))
+    stats.after_filter = len(active) + len(delisted)
+
+    _log.info(
+        "eodhd.universe.fetched",
+        exchange_group=exchange_group,
+        active_total=stats.fetched_active,
+        delisted_total=stats.fetched_delisted,
+        after_filter=stats.after_filter,
+    )
+
+    with session.begin_nested():
+        for symbol in active:
+            _upsert_symbol(session, symbol, today=today, is_delisted=False, stats=stats)
+        for symbol in delisted:
+            _upsert_symbol(session, symbol, today=today, is_delisted=True, stats=stats)
+        session.flush()
+
+    _log.info(
+        "eodhd.universe.loaded",
+        exchange_group=exchange_group,
+        securities_inserted=stats.securities_inserted,
+        securities_updated=stats.securities_updated,
+        tickers_inserted=stats.tickers_inserted,
+        tickers_closed=stats.tickers_closed,
+        delistings_recorded=stats.delistings_recorded,
+    )
+    return stats
+
+
+def _upsert_symbol(
+    session: Session,
+    symbol: ExchangeSymbol,
+    *,
+    today: date,
+    is_delisted: bool,
+    stats: UniverseLoadStats,
+) -> None:
+    security = _resolve_security(session, symbol, stats=stats)
+    is_new = security is None
+    if security is None:
+        security = _insert_security(session, symbol)
+        stats.securities_inserted += 1
+    elif _update_security(security, symbol):
+        stats.securities_updated += 1
+
+    already_delisted = security.delisting_date is not None
+
+    if not is_delisted and not already_delisted:
+        _ensure_active_ticker(session, security, symbol, today=today, stats=stats)
+    elif is_delisted and not already_delisted:
+        if is_new:
+            # Brand-new delisted issuer. We don't know the real ticker
+            # window (the symbol list has no per-row dates), so we drop
+            # a placeholder closed interval so the security is
+            # resolvable by ticker on subsequent runs. Step 4b refines
+            # the dates from /eod's first/last bars.
+            _ensure_closed_ticker_placeholder(session, security, symbol, today=today, stats=stats)
+        else:
+            _close_active_ticker(session, security, ticker=symbol.code, today=today, stats=stats)
+        security.delisting_date = today
+        security.delisting_reason = DelistingReason.other.value
+        stats.delistings_recorded += 1
+
+
+def _resolve_security(
+    session: Session,
+    symbol: ExchangeSymbol,
+    *,
+    stats: UniverseLoadStats,
+) -> Security | None:
+    """Find an existing security for this symbol, or return None.
+
+    Preference order:
+
+    1. Match by ISIN if EODHD shipped one and a security with that ISIN
+       already exists (even if its current ticker differs — ISIN is the
+       most stable identifier).
+    2. Match by an active ``SecurityTicker`` whose code equals
+       ``symbol.code``. This is the common path for issuers we already
+       know from step-3 EDGAR ingestion.
+    """
+    if symbol.isin:
+        existing = session.scalars(
+            sa.select(Security).where(Security.isin == symbol.isin)
+        ).one_or_none()
+        if existing is not None:
+            return existing
+
+    # Look up by ticker code regardless of interval state. An active
+    # interval is the canonical match; falling back to the most-recent
+    # closed interval lets us re-find a delisted security that we
+    # inserted on an earlier pass without ISIN.
+    ticker_row = session.scalars(
+        sa.select(SecurityTicker)
+        .where(SecurityTicker.ticker == symbol.code)
+        .order_by(
+            SecurityTicker.valid_to.is_(None).desc(),
+            SecurityTicker.valid_from.desc(),
+        )
+        .limit(1)
+    ).first()
+    if ticker_row is not None:
+        if symbol.isin and ticker_row.security.isin and ticker_row.security.isin != symbol.isin:
+            stats.skipped_duplicate_isin.append(symbol.code)
+        return ticker_row.security
+    return None
+
+
+def _insert_security(session: Session, symbol: ExchangeSymbol) -> Security:
+    security = Security(
+        isin=symbol.isin,
+        name=symbol.name,
+        asset_type=_TYPE_TO_ASSET_TYPE[symbol.type].value,
+        primary_exchange=symbol.exchange,
+    )
+    session.add(security)
+    session.flush()  # populates security_id so SecurityTicker FK is valid
+    return security
+
+
+def _update_security(security: Security, symbol: ExchangeSymbol) -> bool:
+    """Apply EODHD-derived updates to an existing Security.
+
+    Returns True if any field was written. ``isin`` is only set when
+    previously NULL — overwriting an existing ISIN with a divergent one
+    is a data quality flag, not a silent upgrade.
+    """
+    changed = False
+    if security.primary_exchange != symbol.exchange:
+        security.primary_exchange = symbol.exchange
+        changed = True
+    if not security.isin and symbol.isin:
+        security.isin = symbol.isin
+        changed = True
+    if security.name != symbol.name:
+        security.name = symbol.name
+        changed = True
+    new_asset_type = _TYPE_TO_ASSET_TYPE[symbol.type].value
+    if security.asset_type != new_asset_type:
+        security.asset_type = new_asset_type
+        changed = True
+    return changed
+
+
+def _ensure_active_ticker(
+    session: Session,
+    security: Security,
+    symbol: ExchangeSymbol,
+    *,
+    today: date,
+    stats: UniverseLoadStats,
+) -> None:
+    """If ``security`` has no open interval for ``symbol.code``, open one.
+
+    Does not close stale tickers (a ticker rename is detected when EODHD
+    ships a different ``Code`` for the same ISIN — handled separately).
+    """
+    has_open = session.scalars(
+        sa.select(SecurityTicker)
+        .where(SecurityTicker.security_id == security.security_id)
+        .where(SecurityTicker.ticker == symbol.code)
+        .where(SecurityTicker.valid_to.is_(None))
+    ).one_or_none()
+    if has_open is not None:
+        return
+    session.add(
+        SecurityTicker(
+            security_id=security.security_id,
+            ticker=symbol.code,
+            valid_from=today,
+            valid_to=None,
+        )
+    )
+    stats.tickers_inserted += 1
+
+
+def _ensure_closed_ticker_placeholder(
+    session: Session,
+    security: Security,
+    symbol: ExchangeSymbol,
+    *,
+    today: date,
+    stats: UniverseLoadStats,
+) -> None:
+    """Insert a one-day closed ticker interval as a resolution anchor.
+
+    Used only for brand-new delisted securities where we have no real
+    trading window to record. The interval ``[today - 1 day, today)``
+    satisfies the ``valid_to > valid_from`` CHECK and the GIST exclusion
+    constraint while leaving a row that future passes can find.
+    """
+    yesterday = today - _ONE_DAY
+    session.add(
+        SecurityTicker(
+            security_id=security.security_id,
+            ticker=symbol.code,
+            valid_from=yesterday,
+            valid_to=today,
+        )
+    )
+    stats.tickers_inserted += 1
+
+
+def _close_active_ticker(
+    session: Session,
+    security: Security,
+    *,
+    ticker: str,
+    today: date,
+    stats: UniverseLoadStats,
+) -> None:
+    open_row = session.scalars(
+        sa.select(SecurityTicker)
+        .where(SecurityTicker.security_id == security.security_id)
+        .where(SecurityTicker.ticker == ticker)
+        .where(SecurityTicker.valid_to.is_(None))
+    ).one_or_none()
+    if open_row is None:
+        return
+    # Avoid violating the CHECK ``valid_to > valid_from`` if the open
+    # interval was just inserted with valid_from=today.
+    open_row.valid_to = max(today, open_row.valid_from + _ONE_DAY)
+    stats.tickers_closed += 1
+
+
+__all__ = [
+    "ALLOWED_EXCHANGES",
+    "ALLOWED_TYPES",
+    "UniverseLoadStats",
+    "filter_symbols",
+    "load_universe",
+]

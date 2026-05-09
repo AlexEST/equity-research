@@ -56,6 +56,19 @@ class Settings(BaseSettings):
     # directory; the default sits under the gitignored `/data/` tree.
     edgar_cache_dir: Path = Path("data/raw/edgar")
 
+    # ----- EODHD -----
+    # All World Extended plan: ~1000 calls/min, 100k calls/day.
+    # API key passed as ?api_token=... query parameter.
+    eodhd_api_key: str = ""
+    eodhd_base_url: str = "https://eodhd.com/api"
+    # Conservative cap below the documented 1000/min to leave headroom.
+    eodhd_rate_limit_per_second: float = 12.0
+    # On-disk cache of raw EODHD JSON. Same rationale as edgar_cache_dir.
+    eodhd_cache_dir: Path = Path("data/raw/eodhd")
+    # Parquet output root for time-series at rest. Layout is
+    # ``{dir}/prices_daily/exchange={E}/year={Y}/prices.parquet``.
+    parquet_dir: Path = Path("data/parquet")
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
