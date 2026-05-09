@@ -164,6 +164,59 @@ def test_ingest_does_not_close_existing_tickers(
     assert tickers[0].valid_to is None
 
 
+def test_ingest_closes_orphaned_ticker_on_rebrand(
+    db_session: Session, edgar_settings: Settings
+) -> None:
+    """Re-ingesting a CIK whose submissions payload now reports a different
+    ticker (the FB→META class of events on the same CIK) must close the
+    orphaned interval and open a fresh one for the new code. Without this
+    the EXCLUDE GIST constraint on overlapping intervals rejects the
+    second insert and the whole batch fails."""
+    with respx.mock(base_url=edgar_settings.edgar_base_url) as mock:
+        mock.get(f"/submissions/CIK{TEST_CIK:010d}.json").mock(
+            side_effect=[
+                httpx.Response(
+                    200,
+                    json=submissions_payload(
+                        cik=TEST_CIK, tickers=("TST",), exchanges=("NASDAQ",)
+                    ),
+                ),
+                httpx.Response(
+                    200,
+                    json=submissions_payload(
+                        cik=TEST_CIK, tickers=("TST_NEW",), exchanges=("NASDAQ",)
+                    ),
+                ),
+            ]
+        )
+        mock.get(f"/api/xbrl/companyfacts/CIK{TEST_CIK:010d}.json").mock(
+            return_value=httpx.Response(200, json=companyfacts_payload(cik=TEST_CIK))
+        )
+        with EdgarClient(edgar_settings) as client:
+            loader = EdgarLoader(session=db_session, client=client)
+            loader.ingest_cik(TEST_CIK)
+            second = loader.ingest_cik(TEST_CIK, force_refresh=True)
+
+    assert second.tickers_added == 1
+
+    security_id = db_session.scalar(
+        sa.select(Security.security_id).where(Security.cik == f"{TEST_CIK:010d}")
+    )
+    assert security_id is not None
+    rows = db_session.scalars(
+        sa.select(SecurityTicker)
+        .where(SecurityTicker.security_id == security_id)
+        .order_by(SecurityTicker.ticker)
+    ).all()
+    by_ticker = {t.ticker: t for t in rows}
+    assert set(by_ticker) == {"TST", "TST_NEW"}
+    # Adjacent intervals: TST closes at today, TST_NEW opens at today.
+    assert by_ticker["TST"].valid_from == date(1970, 1, 1)
+    assert by_ticker["TST"].valid_to == date.today()
+    assert by_ticker["TST_NEW"].valid_from == date.today()
+    assert by_ticker["TST_NEW"].valid_to is None
+
+
 def test_pit_query_recovers_as_reported_value(
     db_session: Session, edgar_settings: Settings
 ) -> None:

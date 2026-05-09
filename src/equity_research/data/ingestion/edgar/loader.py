@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 import sqlalchemy as sa
 from sqlalchemy import CursorResult
@@ -56,6 +56,7 @@ _log = get_logger(__name__)
 # only expose the *current* set of tickers; refining this to the real
 # first-trading-date is the prices loader's job (step 4b).
 _TICKER_VALID_FROM_SENTINEL = date(1970, 1, 1)
+_ONE_DAY = timedelta(days=1)
 
 
 @dataclass(slots=True)
@@ -167,37 +168,55 @@ class EdgarLoader:
         return security
 
     def _sync_current_tickers(self, security: Security, sub: ParsedSubmission) -> int:
-        """Ensure each currently-reported ticker has an open ticker-history row.
+        """Reconcile the open ticker-history rows with the current set.
 
         EDGAR's submissions endpoint only exposes the *current* set of
-        tickers; the historical chain is handled by other steps. This
-        method is therefore additive only — we never close existing rows.
+        tickers. On a rebrand (e.g. FB→META on the same CIK) the incoming
+        list contains a code we have not seen, and the previously-open
+        row carries a code that is no longer present. The non-overlap
+        GIST constraint on ``(security_id, [valid_from, valid_to))`` would
+        reject inserting a second open-ended row for the same security,
+        so we close the orphaned open intervals first, then add the new
+        ones. All updates happen inside a single ``begin_nested`` so a
+        partial failure rolls back to the pre-call state.
         """
         if not sub.current_tickers:
             return 0
 
-        existing_tickers = {
-            t.ticker
-            for t in self._session.scalars(
-                sa.select(SecurityTicker).where(SecurityTicker.security_id == security.security_id)
-            ).all()
-        }
-        added = 0
-        for ticker in sub.current_tickers:
-            if ticker in existing_tickers:
-                continue
-            self._session.add(
-                SecurityTicker(
-                    security_id=security.security_id,
-                    ticker=ticker,
-                    valid_from=_TICKER_VALID_FROM_SENTINEL,
-                    valid_to=None,
+        incoming = set(sub.current_tickers)
+        existing_rows = self._session.scalars(
+            sa.select(SecurityTicker).where(SecurityTicker.security_id == security.security_id)
+        ).all()
+        existing_codes = {t.ticker for t in existing_rows}
+        orphans = [t for t in existing_rows if t.valid_to is None and t.ticker not in incoming]
+        new_codes = [t for t in sub.current_tickers if t not in existing_codes]
+        if not orphans and not new_codes:
+            return 0
+
+        today = date.today()
+        # Sentinel is safe only when this is the first ticker the loader
+        # has ever opened for this security; otherwise the new interval
+        # would overlap one of the existing rows on the (security_id,
+        # daterange) GIST constraint. On a rebrand we use ``today`` —
+        # the only timestamp we actually have for the visibility cutover.
+        new_valid_from = _TICKER_VALID_FROM_SENTINEL if not existing_rows else today
+        with self._session.begin_nested():
+            for orphan in orphans:
+                # CHECK ``valid_to > valid_from`` is satisfied even if the
+                # row was just inserted today (e.g. legacy data with
+                # valid_from=today): close at least one day past the start.
+                orphan.valid_to = max(today, orphan.valid_from + _ONE_DAY)
+            for ticker in new_codes:
+                self._session.add(
+                    SecurityTicker(
+                        security_id=security.security_id,
+                        ticker=ticker,
+                        valid_from=new_valid_from,
+                        valid_to=None,
+                    )
                 )
-            )
-            added += 1
-        if added:
             self._session.flush()
-        return added
+        return len(new_codes)
 
     def _insert_facts(self, security_id: int, facts: Sequence[ParsedFact]) -> int:
         """Bulk-insert facts, skipping duplicates of the bitemporal key."""
