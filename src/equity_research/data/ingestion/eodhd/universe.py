@@ -38,6 +38,8 @@ from equity_research.data.ingestion.eodhd.parser import parse_exchange_symbols
 from equity_research.data.ingestion.eodhd.schema import ExchangeSymbol
 from equity_research.data.storage.models import (
     AssetType,
+    CorporateAction,
+    CorporateActionType,
     DelistingReason,
     Security,
     SecurityTicker,
@@ -74,6 +76,7 @@ class UniverseLoadStats:
     tickers_inserted: int = 0
     tickers_closed: int = 0
     delistings_recorded: int = 0
+    ticker_changes_recorded: int = 0
     skipped_duplicate_isin: list[str] = field(default_factory=list)
 
 
@@ -175,8 +178,38 @@ def _upsert_symbol(
             # resolvable by ticker on subsequent runs. Step 4b refines
             # the dates from /eod's first/last bars.
             _ensure_closed_ticker_placeholder(session, security, symbol, today=today, stats=stats)
-        else:
-            _close_active_ticker(session, security, ticker=symbol.code, today=today, stats=stats)
+            security.delisting_date = today
+            security.delisting_reason = DelistingReason.other.value
+            stats.delistings_recorded += 1
+            return
+        other_open = _other_open_ticker_codes(
+            session, security_id=security.security_id, excluding_ticker=symbol.code
+        )
+        if other_open:
+            # Rebrand: the matched security has another ticker still
+            # active (e.g. ISIN US30303M1027 → both META and FB resolve
+            # to the same security; FB shows up in the delisted slice
+            # but the issuer continues trading as META). If we have an
+            # open row for the retired code, close it. We deliberately
+            # do **not** drop a fresh closed placeholder when no row
+            # exists — that would overlap the active ticker's open
+            # interval on the GIST exclusion. PIT lookups by the
+            # retired code are recoverable from the ``ticker_change``
+            # CA payload and from per-ticker /eod once a future pull
+            # is wired for that code.
+            _close_active_ticker(
+                session, security, ticker=symbol.code, today=today, stats=stats
+            )
+            if _record_ticker_change(
+                session,
+                security_id=security.security_id,
+                old_ticker=symbol.code,
+                new_tickers=other_open,
+                today=today,
+            ):
+                stats.ticker_changes_recorded += 1
+            return
+        _close_active_ticker(session, security, ticker=symbol.code, today=today, stats=stats)
         security.delisting_date = today
         security.delisting_reason = DelistingReason.other.value
         stats.delistings_recorded += 1
@@ -198,6 +231,13 @@ def _resolve_security(
     2. Match by an active ``SecurityTicker`` whose code equals
        ``symbol.code``. This is the common path for issuers we already
        know from step-3 EDGAR ingestion.
+
+    Caller must handle the cross-slice ISIN-collision case: when this
+    function is invoked for a row in the delisted slice and the matched
+    security has another ticker still open, the row is a *rebrand* of
+    a continuing issuer, not a delisting. ``_upsert_symbol`` checks
+    for that and routes to the ticker-change path instead of marking
+    the security delisted.
     """
     if symbol.isin:
         existing = session.scalars(
@@ -346,6 +386,65 @@ def _close_active_ticker(
     # interval was just inserted with valid_from=today.
     open_row.valid_to = max(today, open_row.valid_from + _ONE_DAY)
     stats.tickers_closed += 1
+
+
+def _other_open_ticker_codes(
+    session: Session,
+    *,
+    security_id: int,
+    excluding_ticker: str,
+) -> list[str]:
+    """Tickers still open on this security, excluding ``excluding_ticker``.
+
+    Used to detect a rebrand: if the matched security has another
+    ticker with ``valid_to IS NULL`` we treat the delisted-slice row
+    as a ticker change rather than a real delisting.
+    """
+    rows = session.scalars(
+        sa.select(SecurityTicker.ticker)
+        .where(SecurityTicker.security_id == security_id)
+        .where(SecurityTicker.ticker != excluding_ticker)
+        .where(SecurityTicker.valid_to.is_(None))
+        .order_by(SecurityTicker.ticker)
+    ).all()
+    return list(rows)
+
+
+def _record_ticker_change(
+    session: Session,
+    *,
+    security_id: int,
+    old_ticker: str,
+    new_tickers: list[str],
+    today: date,
+) -> bool:
+    """Insert a ``ticker_change`` corporate-action row if not already
+    present for this security on ``today``. Returns True iff inserted.
+
+    The existence check keys on ``(security_id, action_type,
+    effective_date)``: re-running the universe loader on the same
+    snapshot must be a no-op.
+    """
+    existing = session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CorporateAction)
+        .where(CorporateAction.security_id == security_id)
+        .where(CorporateAction.action_type == CorporateActionType.ticker_change.value)
+        .where(CorporateAction.effective_date == today)
+    )
+    if existing:
+        return False
+    session.add(
+        CorporateAction(
+            security_id=security_id,
+            action_type=CorporateActionType.ticker_change.value,
+            effective_date=today,
+            knowable_date=today,
+            payload={"old_ticker": old_ticker, "new_tickers": new_tickers},
+            source="eodhd",
+        )
+    )
+    return True
 
 
 __all__ = [

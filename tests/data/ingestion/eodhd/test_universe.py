@@ -24,7 +24,12 @@ from sqlalchemy.orm import Session
 from equity_research.config import Settings
 from equity_research.data.ingestion.eodhd import EodhdClient
 from equity_research.data.ingestion.eodhd.universe import load_universe
-from equity_research.data.storage.models import Security, SecurityTicker
+from equity_research.data.storage.models import (
+    CorporateAction,
+    CorporateActionType,
+    Security,
+    SecurityTicker,
+)
 
 from .fixtures import exchange_symbols_us_active, exchange_symbols_us_delisted
 
@@ -128,6 +133,152 @@ def test_load_universe_is_idempotent(
     assert second.tickers_inserted == 0
     # No new delistings on the second pass — the rows were already marked.
     assert second.delistings_recorded == 0
+
+
+def test_load_universe_rebrand_does_not_delist_active_security(
+    db_session: Session,
+    eodhd_settings: Settings,
+) -> None:
+    """EODHD ships META in the active slice and FB in the delisted slice
+    with the same ISIN (FB→META rebrand). Resolving the delisted FB row
+    by ISIN yields the still-active META security; the loader must
+    treat this as a ticker change rather than silently delisting META."""
+    shared_isin = "US30303M1027"
+    active_payload = [
+        {
+            "Code": "META",
+            "Name": "Meta Platforms Inc",
+            "Country": "USA",
+            "Exchange": "NASDAQ",
+            "Currency": "USD",
+            "Type": "Common Stock",
+            "Isin": shared_isin,
+        },
+    ]
+    delisted_payload = [
+        {
+            "Code": "FB",
+            "Name": "Facebook Inc",
+            "Country": "USA",
+            "Exchange": "NASDAQ",
+            "Currency": "USD",
+            "Type": "Common Stock",
+            "Isin": shared_isin,
+        },
+    ]
+    with respx.mock(base_url=eodhd_settings.eodhd_base_url) as mock:
+        mock.get("/exchange-symbol-list/US").mock(
+            side_effect=[
+                httpx.Response(200, json=active_payload),
+                httpx.Response(200, json=delisted_payload),
+            ]
+        )
+        with EodhdClient(eodhd_settings) as client:
+            stats = load_universe(
+                db_session, client=client, exchange_group="US", as_of=AS_OF
+            )
+
+    meta = db_session.scalars(
+        sa.select(Security).where(Security.isin == shared_isin)
+    ).one()
+    assert meta.delisting_date is None
+    assert meta.delisting_reason is None
+    assert stats.delistings_recorded == 0
+    assert stats.ticker_changes_recorded == 1
+
+    tickers = db_session.scalars(
+        sa.select(SecurityTicker)
+        .where(SecurityTicker.security_id == meta.security_id)
+        .order_by(SecurityTicker.ticker)
+    ).all()
+    by_ticker = {t.ticker: t for t in tickers}
+    # META keeps its open interval; the universe loader does not
+    # invent a historical FB row (the active ticker's [sentinel, ∞)
+    # would collide with any FB interval inside it on the GIST
+    # exclusion). The retired code is preserved via the ticker_change
+    # CA payload below.
+    assert set(by_ticker) == {"META"}
+    assert by_ticker["META"].valid_to is None
+
+    # Ticker change recorded as a corporate action; payload carries the
+    # old/new mapping for downstream PIT consumers.
+    actions = db_session.scalars(
+        sa.select(CorporateAction)
+        .where(CorporateAction.security_id == meta.security_id)
+        .where(CorporateAction.action_type == CorporateActionType.ticker_change.value)
+    ).all()
+    assert len(actions) == 1
+    assert actions[0].payload == {"old_ticker": "FB", "new_tickers": ["META"]}
+    assert actions[0].effective_date == AS_OF
+
+
+def test_load_universe_rebrand_is_idempotent(
+    db_session: Session,
+    eodhd_settings: Settings,
+) -> None:
+    """Re-running the rebrand snapshot must not double-record the
+    ticker_change CA or flip the security to delisted."""
+    shared_isin = "US30303M1027"
+    active_payload = [
+        {
+            "Code": "META",
+            "Name": "Meta Platforms Inc",
+            "Country": "USA",
+            "Exchange": "NASDAQ",
+            "Currency": "USD",
+            "Type": "Common Stock",
+            "Isin": shared_isin,
+        },
+    ]
+    delisted_payload = [
+        {
+            "Code": "FB",
+            "Name": "Facebook Inc",
+            "Country": "USA",
+            "Exchange": "NASDAQ",
+            "Currency": "USD",
+            "Type": "Common Stock",
+            "Isin": shared_isin,
+        },
+    ]
+    with respx.mock(base_url=eodhd_settings.eodhd_base_url) as mock:
+        mock.get("/exchange-symbol-list/US").mock(
+            side_effect=[
+                httpx.Response(200, json=active_payload),
+                httpx.Response(200, json=delisted_payload),
+                httpx.Response(200, json=active_payload),
+                httpx.Response(200, json=delisted_payload),
+            ]
+        )
+        with EodhdClient(eodhd_settings) as client:
+            load_universe(
+                db_session,
+                client=client,
+                exchange_group="US",
+                as_of=AS_OF,
+                force_refresh=True,
+            )
+            db_session.flush()
+            second = load_universe(
+                db_session,
+                client=client,
+                exchange_group="US",
+                as_of=AS_OF,
+                force_refresh=True,
+            )
+
+    meta = db_session.scalars(
+        sa.select(Security).where(Security.isin == shared_isin)
+    ).one()
+    assert meta.delisting_date is None
+    assert second.ticker_changes_recorded == 0
+
+    actions = db_session.scalars(
+        sa.select(CorporateAction)
+        .where(CorporateAction.security_id == meta.security_id)
+        .where(CorporateAction.action_type == CorporateActionType.ticker_change.value)
+    ).all()
+    assert len(actions) == 1
 
 
 def test_load_universe_resolves_existing_security_by_active_ticker(
