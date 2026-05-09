@@ -51,6 +51,12 @@ from .parser import ParsedFact, ParsedSubmission, parse_company_facts, parse_sub
 
 _log = get_logger(__name__)
 
+# Sentinel for newly-opened ticker intervals when the loader has no
+# evidence of when the ticker actually started trading. EDGAR submissions
+# only expose the *current* set of tickers; refining this to the real
+# first-trading-date is the prices loader's job (step 4b).
+_TICKER_VALID_FROM_SENTINEL = date(1970, 1, 1)
+
 
 @dataclass(slots=True)
 class IngestionStats:
@@ -177,7 +183,6 @@ class EdgarLoader:
             ).all()
         }
         added = 0
-        today = date.today()
         for ticker in sub.current_tickers:
             if ticker in existing_tickers:
                 continue
@@ -185,7 +190,7 @@ class EdgarLoader:
                 SecurityTicker(
                     security_id=security.security_id,
                     ticker=ticker,
-                    valid_from=today,
+                    valid_from=_TICKER_VALID_FROM_SENTINEL,
                     valid_to=None,
                 )
             )

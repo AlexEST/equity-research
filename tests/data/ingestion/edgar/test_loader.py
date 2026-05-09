@@ -95,6 +95,9 @@ def test_ingest_creates_security_and_facts(db_session: Session, edgar_settings: 
     assert security.primary_exchange == "NASDAQ"
     assert {t.ticker for t in security.tickers} == {"TST"}
     assert all(t.valid_to is None for t in security.tickers)
+    # `valid_from` is the far-past sentinel so PIT lookups by ticker
+    # don't silently miss for dates older than first ingestion.
+    assert all(t.valid_from == date(1970, 1, 1) for t in security.tickers)
 
 
 def test_ingest_marks_restatement_correctly(db_session: Session, edgar_settings: Settings) -> None:

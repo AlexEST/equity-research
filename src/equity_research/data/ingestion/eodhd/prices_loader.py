@@ -235,16 +235,34 @@ def _refine_ticker_window(
 ) -> bool:
     """Refine the ticker interval bounds from real /eod history.
 
-    Specifically targets the one-day placeholder closed interval that
-    4a writes for delisted issuers without ISIN. If we find a
-    closed interval whose ``valid_from`` is exactly one day before
-    ``valid_to`` (the placeholder shape) and the ticker matches, we
-    expand it to ``[first_bar.date, last_bar.date + 1 day)``.
+    Two cases, in order of precedence:
+
+    1. Active issuer — there is an open ``SecurityTicker`` row
+       (``valid_to IS NULL``). Universe and EDGAR loaders write a
+       far-past sentinel into ``valid_from`` because they have no
+       trading-window date. We tighten it to the first observed /eod
+       bar so PIT lookups by ticker for any date in the trading window
+       resolve correctly.
+    2. Delisted issuer without ISIN — 4a wrote a one-day placeholder
+       closed interval. We expand it to ``[first_bar, last_bar + 1 day)``.
     """
     if not bars:
         return False
     first_bar = bars[0].date
     last_bar = bars[-1].date
+
+    open_row = session.scalars(
+        sa.select(SecurityTicker)
+        .where(SecurityTicker.security_id == security.security_id)
+        .where(SecurityTicker.ticker == ticker)
+        .where(SecurityTicker.valid_to.is_(None))
+        .limit(1)
+    ).first()
+    if open_row is not None:
+        if open_row.valid_from == first_bar:
+            return False
+        open_row.valid_from = first_bar
+        return True
 
     one_day_interval: sa.ColumnElement[object] = sa.literal_column("interval '1 day'")
     placeholder = session.scalars(

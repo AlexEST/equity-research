@@ -43,6 +43,8 @@ def _settings(tmp_path: Path) -> Settings:
 
 
 def _seed_active_security(session: Session, *, ticker: str, exchange: str) -> Security:
+    """Mirror what the universe loader writes: a sentinel ``valid_from``
+    on the open ticker interval that the prices loader then refines."""
     sec = Security(
         name="Test Issuer",
         asset_type="common_stock",
@@ -54,7 +56,7 @@ def _seed_active_security(session: Session, *, ticker: str, exchange: str) -> Se
         SecurityTicker(
             security_id=sec.security_id,
             ticker=ticker,
-            valid_from=date(2020, 1, 1),
+            valid_from=date(1970, 1, 1),
             valid_to=None,
         )
     )
@@ -184,6 +186,39 @@ def test_ingest_raises_when_no_security_for_ticker(
             exchange_group="US",
             primary_exchange="NASDAQ",
         )
+
+
+def test_ingest_refines_open_ticker_valid_from(
+    db_session: Session,
+    tmp_path: Path,
+) -> None:
+    """The universe loader writes a sentinel ``valid_from`` on the open
+    interval (it has no per-row trading-window date). The prices loader
+    must tighten it to the first observed /eod bar so PIT lookups by
+    ticker on any date in the trading window resolve correctly."""
+    settings = _settings(tmp_path)
+    sec = _seed_active_security(db_session, ticker="AAPL", exchange="NASDAQ")
+
+    storage = PricesStorage(settings.parquet_dir)
+    with respx.mock(base_url=settings.eodhd_base_url) as mock:
+        _route(mock)
+        with EodhdClient(settings) as client:
+            stats = ingest_prices_for_ticker(
+                db_session,
+                client=client,
+                storage=storage,
+                ticker="AAPL",
+                exchange_group="US",
+                primary_exchange="NASDAQ",
+            )
+
+    assert stats.ticker_window_refined is True
+    open_row = db_session.scalars(
+        sa.select(SecurityTicker)
+        .where(SecurityTicker.security_id == sec.security_id)
+        .where(SecurityTicker.valid_to.is_(None))
+    ).one()
+    assert open_row.valid_from == date(2020, 8, 28)
 
 
 def test_ingest_refines_delisting_date_and_ticker_window(

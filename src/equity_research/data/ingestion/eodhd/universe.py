@@ -56,6 +56,11 @@ _TYPE_TO_ASSET_TYPE = {
 
 _ONE_DAY = timedelta(days=1)
 
+# Sentinel for newly-opened ticker intervals when the universe loader has
+# no per-row trading-window date from the symbol list. The prices loader
+# (step 4b) refines this to the first observed /eod bar.
+_TICKER_VALID_FROM_SENTINEL = date(1970, 1, 1)
+
 
 @dataclass
 class UniverseLoadStats:
@@ -161,7 +166,7 @@ def _upsert_symbol(
     already_delisted = security.delisting_date is not None
 
     if not is_delisted and not already_delisted:
-        _ensure_active_ticker(session, security, symbol, today=today, stats=stats)
+        _ensure_active_ticker(session, security, symbol, stats=stats)
     elif is_delisted and not already_delisted:
         if is_new:
             # Brand-new delisted issuer. We don't know the real ticker
@@ -262,10 +267,15 @@ def _ensure_active_ticker(
     security: Security,
     symbol: ExchangeSymbol,
     *,
-    today: date,
     stats: UniverseLoadStats,
 ) -> None:
     """If ``security`` has no open interval for ``symbol.code``, open one.
+
+    The new interval's ``valid_from`` is the far-past sentinel — the
+    universe symbol list ships no per-row trading-window date, so the
+    real first-trading-date is recovered later by the prices loader's
+    refinement step (4b). PIT lookups for any in-range as-of date thus
+    resolve to a security as long as the ticker has been seen at all.
 
     Does not close stale tickers (a ticker rename is detected when EODHD
     ships a different ``Code`` for the same ISIN — handled separately).
@@ -282,7 +292,7 @@ def _ensure_active_ticker(
         SecurityTicker(
             security_id=security.security_id,
             ticker=symbol.code,
-            valid_from=today,
+            valid_from=_TICKER_VALID_FROM_SENTINEL,
             valid_to=None,
         )
     )
