@@ -139,8 +139,19 @@ class BacktestEngine:
                 )
                 period_returns.append(returns_period)
                 period_weights_history.append(weights_period)
+                # Carry the **drifted** weights at the end of the
+                # period into the next iteration's cost calc. Using
+                # the raw target weights here would understate
+                # turnover (and therefore spread cost) on every
+                # rebalance after the first — a subtle but
+                # systematic bias that flatters net returns.
+                prev_weights = weights_period.iloc[-1].astype("float64")
+            else:
+                # No price data observed in the holding period: nothing
+                # drifted, so the targets we just set are still the
+                # canonical "previous" book.
+                prev_weights = target_weights
 
-            prev_weights = target_weights
             prev_universe = universe
             _log.info(
                 "engine.rebalance",

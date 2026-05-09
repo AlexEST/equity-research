@@ -147,17 +147,22 @@ def test_engine_runs_end_to_end_on_synthetic_data(tmp_path: Path) -> None:
         initial_capital=1_000_000.0,
     )
 
-    # Schedule: 3 quarter-end dates inside the window. Costs and
+    # Schedule: 3 quarter-end dates inside the window. Costs +
     # turnover recorded on each. The opening rebalance (cash -> full
-    # exposure) always incurs cost; later rebalances with identical
-    # target weights to the previous round are zero-cost when there
-    # is no short notional accruing borrow — that's correct
-    # behaviour for the cost model and pinned here so a future
-    # "always charge a minimum" mistake gets caught.
+    # exposure) always incurs the largest cost; later rebalances
+    # carry a smaller-but-non-zero cost driven by the drift the
+    # portfolio accumulated since the previous rebalance (engine
+    # diffs against drifted weights, not raw target weights).
     assert len(results.costs_per_rebalance) == 3
     assert len(results.turnover_per_rebalance) == 3
     assert results.costs_per_rebalance.iloc[0]["total"] > 0
-    assert results.total_costs > 0
+    assert results.costs_per_rebalance.iloc[1]["total"] > 0
+    assert results.costs_per_rebalance.iloc[2]["total"] > 0
+    # Opening (cash -> full exposure) is the heaviest event:
+    # 100% turnover vs sub-percent drift on subsequent rebalances.
+    opening_cost = results.costs_per_rebalance.iloc[0]["total"]
+    second_cost = results.costs_per_rebalance.iloc[1]["total"]
+    assert opening_cost > second_cost
 
     # Equity curve and returns time series populated and aligned.
     assert not results.daily_portfolio_value.empty
@@ -179,6 +184,76 @@ def test_engine_runs_end_to_end_on_synthetic_data(tmp_path: Path) -> None:
         assert isinstance(value, float)
     # Linear-growth synthetic prices => positive total return.
     assert results.total_return > 0.0
+
+
+def test_drifted_weights_drive_cost_on_unchanged_targets(tmp_path: Path) -> None:
+    """When the constructor returns the **same** target weights at every
+    rebalance, the cost model must still see a non-zero turnover —
+    because the actual book has drifted between rebalances.
+
+    Pre-fix behaviour was: ``prev_weights = target_weights`` after each
+    rebalance, so the diff against the next (identical) target was
+    always zero and spread cost was always zero on rebalance >=2.
+    """
+    storage = PricesStorage(tmp_path / "parquet")
+
+    # Two securities with materially different per-day returns so the
+    # equal-weight target drifts noticeably over each holding period.
+    business_days = pd.bdate_range("2024-01-01", "2024-09-30")
+    paths = {
+        1: [(d.date(), 100.0 + i * 0.40) for i, d in enumerate(business_days)],  # +0.4/d
+        2: [(d.date(), 100.0 - i * 0.10) for i, d in enumerate(business_days)],  # -0.1/d
+    }
+    for sid, bars in paths.items():
+        _seed_history(storage, security_id=sid, ticker=f"S{sid}", bars=bars)
+
+    candidates = [
+        UniverseCandidate(
+            security_id=sid,
+            asset_type="common_stock",
+            delisting_date=None,
+            listing_first_bar=date(2010, 1, 1),
+            close_t_minus_1=paths[sid][0][1],
+            shares_outstanding=50_000_000.0,
+            adv_60d=10_000_000.0,
+        )
+        for sid in [1, 2]
+    ]
+    builder = UniverseBuilder(
+        config=UniverseConfig(max_universe_size=None),
+        data=_FakeUniverseDataAccess(candidates),
+    )
+    deps = EngineDependencies(
+        universe_builder=builder,
+        portfolio=_EqualWeightAll(),
+        cost_model=TransactionCostModel(),
+        rate_provider=FlatRateProvider(annual_rate=0.0),
+        prices_storage=storage,
+        # Constant signal: target stays at 50/50 every rebalance.
+        signal_fn=lambda _d, universe: pd.Series({sid: 1.0 for sid in universe}),
+    )
+    engine = BacktestEngine(
+        config=BacktestConfig(rebalance_frequency="quarterly"),
+        deps=deps,
+    )
+    results = engine.run(
+        start=date(2024, 1, 1),
+        end=date(2024, 9, 30),
+        initial_capital=1_000_000.0,
+    )
+
+    # Three rebalances: opening (full exposure from cash), then two
+    # rebalances on identical targets where the cost is purely the
+    # drift snap-back.
+    assert len(results.costs_per_rebalance) == 3
+    assert results.costs_per_rebalance.iloc[0]["total"] > 0
+    # The two follow-up rebalances would each register zero cost under
+    # the pre-fix bug. Today they're small but strictly positive
+    # because the drift between rebalance dates produces a real trade.
+    assert results.costs_per_rebalance.iloc[1]["spread_impact"] > 0.0
+    assert results.costs_per_rebalance.iloc[2]["spread_impact"] > 0.0
+    # Turnover series likewise: positive on every event.
+    assert (results.turnover_per_rebalance > 0).all()
 
 
 def test_engine_returns_empty_results_for_empty_window(tmp_path: Path) -> None:
