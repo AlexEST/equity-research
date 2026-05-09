@@ -10,6 +10,7 @@ license = { text = "Proprietary" }
 dependencies = [
     "alembic>=1.13",
     "exchange-calendars>=4.5",
+    "fredapi>=0.5",
     "httpx>=0.27",
     "polars>=1.9",
     "psycopg[binary]>=3.2",
@@ -80,7 +81,7 @@ files = ["src", "tests"]
 # typed enough at the call sites we use; bringing in pandas-stubs
 # would add weight to no measurable benefit.
 [[tool.mypy.overrides]]
-module = ["exchange_calendars", "pandas"]
+module = ["exchange_calendars", "fredapi", "pandas"]
 ignore_missing_imports = true
 
 # ----- pytest -----

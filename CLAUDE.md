@@ -23,7 +23,8 @@ The project ships in numbered, reviewed steps. Don't pull scope from later steps
 | 5c-i | Portfolio constructors (LongOnlyDecile, LongShortDecile; equal weight; gross/net exposure declared) | done |
 | 5c-ii | Transaction costs (TransactionCostConfig + TransactionCostModel: spread, commission, borrow) | done |
 | 5c-iii-A | Returns core (compute_holding_period: daily aggregate + weight drift + delisting handling) | done |
-| 5c-iii-B+ | Risk-free rates + BacktestResults + metrics + backtester engine, walk-forward + purged k-fold validation, reporting | pending |
+| 5c-iii-B | Risk-free rates (FlatRateProvider, FredRateProvider) + BacktestResults dataclass with metrics (Sharpe / Sortino / max drawdown / Calmar) | done |
+| 5c-iii-C+ | Backtester engine, walk-forward + purged k-fold validation, reporting | pending |
 
 When the user says "этап N" / "step N", map to this table. Each step lands as one or a few commits with tests + docs.
 

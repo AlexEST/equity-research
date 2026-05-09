@@ -28,7 +28,8 @@ The project is built in checkpointed steps; each step is reviewed before moving 
 | 5c-i | Portfolio constructors (LongOnlyDecile, LongShortDecile) | done |
 | 5c-ii | Transaction costs (spread + commission + borrow) | done |
 | 5c-iii-A | Returns core (daily portfolio aggregation + weight drift) | done |
-| 5c-iii-B+ | Risk-free rates, BacktestResults metrics, backtester engine, walk-forward / purged k-fold validation, reporting | pending |
+| 5c-iii-B | Risk-free rates (Flat + FRED 3M T-bill via fredapi) + BacktestResults metrics (Sharpe, Sortino, max DD, Calmar) | done |
+| 5c-iii-C+ | Backtester engine, walk-forward / purged k-fold validation, reporting | pending |
 
 Vendor strategy and the rationale for self-recomputed adjusted close
 live in [docs/data-sources.md](docs/data-sources.md).

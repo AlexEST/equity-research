@@ -69,6 +69,13 @@ class Settings(BaseSettings):
     # ``{dir}/prices_daily/exchange={E}/year={Y}/prices.parquet``.
     parquet_dir: Path = Path("data/parquet")
 
+    # ----- FRED -----
+    # Risk-free rate provider for backtester excess returns
+    # (3-month T-bill, FRED series DGS3MO). Tests use the FlatRateProvider
+    # so an empty key here does not break the suite.
+    fred_api_key: str = ""
+    fred_cache_dir: Path = Path("data/raw/fred")
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
