@@ -58,3 +58,6 @@ notebooks/scratch/
 
 # uv / packaging
 # (`.python-version` IS committed; it pins the project Python for uv/pyenv.)
+
+logs/
+

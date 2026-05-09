@@ -105,7 +105,16 @@ def persist_corporate_actions(
             "record_date": _iso(div.record_date),
             "payment_date": _iso(div.payment_date),
         }
-        knowable = div.declaration_date or div.date
+        # EODHD ships some special / late dividends with
+        # declarationDate AFTER the ex-date (the schema CHECK
+        # forbids knowable > effective). Clamp to ex-date in that
+        # case so the row still loads; the original declaration
+        # date is preserved in the payload for audit.
+        knowable = (
+            div.declaration_date
+            if div.declaration_date is not None and div.declaration_date <= div.date
+            else div.date
+        )
         if key in existing_keys:
             _check_payload_match(
                 session,

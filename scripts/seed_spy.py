@@ -32,7 +32,7 @@ _log = get_logger(__name__)
 
 _SPY_ISIN = "US78462F1030"
 _SPY_TICKER = "SPY"
-_SPY_EXCHANGE = "NYSE ARCA"
+_SPY_EXCHANGE = "ARCA"  # short form; primary_exchange is VARCHAR(8)
 _SPY_NAME = "SPDR S&P 500 ETF Trust"
 _SPY_INCEPTION = date(1993, 1, 22)
 
@@ -40,9 +40,7 @@ _SPY_INCEPTION = date(1993, 1, 22)
 def main() -> int:
     configure_logging()
     with session_scope() as session:
-        existing = session.scalar(
-            sa.select(Security).where(Security.isin == _SPY_ISIN)
-        )
+        existing = session.scalar(sa.select(Security).where(Security.isin == _SPY_ISIN))
         if existing is not None:
             _log.info(
                 "seed_spy.exists",

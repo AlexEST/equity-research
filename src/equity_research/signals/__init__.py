@@ -6,6 +6,6 @@ Each signal is a callable
 this exact signature.
 """
 
-from equity_research.signals.momentum import Momentum12_1
+from equity_research.signals.momentum import Momentum12_1, Momentum12_1Prefetched
 
-__all__ = ["Momentum12_1"]
+__all__ = ["Momentum12_1", "Momentum12_1Prefetched"]

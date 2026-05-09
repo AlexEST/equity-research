@@ -59,7 +59,7 @@ from equity_research.data.storage.models import Security, SecurityTicker
 from equity_research.data.storage.session import session_scope
 from equity_research.logging import configure_logging, get_logger
 from equity_research.portfolio.decile import LongOnlyDecile
-from equity_research.signals.momentum import Momentum12_1
+from equity_research.signals.momentum import Momentum12_1Prefetched
 from equity_research.universe.data_access import UniverseDataReader
 from equity_research.universe.rules import (
     UniverseBuilder,
@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
             config=universe_config,
             data=UniverseDataReader(session, storage),
         )
-        signal = Momentum12_1(storage=storage)
+        signal = Momentum12_1Prefetched(storage=storage)
         deps = EngineDependencies(
             universe_builder=builder,
             portfolio=LongOnlyDecile(),

@@ -271,9 +271,13 @@ def _resolve_security(
 
 
 def _insert_security(session: Session, symbol: ExchangeSymbol) -> Security:
+    # filter_symbols guarantees both type and name are present for
+    # rows that reach this far, but be defensive in case some data
+    # path skips the filter.
+    assert symbol.type is not None
     security = Security(
         isin=symbol.isin,
-        name=symbol.name,
+        name=symbol.name or symbol.code,
         asset_type=_TYPE_TO_ASSET_TYPE[symbol.type].value,
         primary_exchange=symbol.exchange,
     )
@@ -296,9 +300,12 @@ def _update_security(security: Security, symbol: ExchangeSymbol) -> bool:
     if not security.isin and symbol.isin:
         security.isin = symbol.isin
         changed = True
-    if security.name != symbol.name:
+    if symbol.name is not None and security.name != symbol.name:
         security.name = symbol.name
         changed = True
+    # filter_symbols ensures symbol.type is in ALLOWED_TYPES (i.e. non-None)
+    # by the time _update_security is reached.
+    assert symbol.type is not None
     new_asset_type = _TYPE_TO_ASSET_TYPE[symbol.type].value
     if security.asset_type != new_asset_type:
         security.asset_type = new_asset_type
