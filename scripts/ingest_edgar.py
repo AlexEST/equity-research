@@ -16,6 +16,11 @@ network blip doesn't drop the whole batch::
 
     uv run python -m scripts.ingest_edgar --cik 320193 --cik 789019 --commit-per-cik
 
+Ingest the full backfill scope produced by ``scripts.select_backfill_scope``::
+
+    uv run python -m scripts.ingest_edgar \
+        --cik-file data/edgar_backfill_scope.csv --commit-per-cik
+
 Run-by-run output is structured JSON via :mod:`equity_research.logging`;
 the CLI prints a short human summary at the end.
 """
@@ -23,8 +28,10 @@ the CLI prints a short human summary at the end.
 from __future__ import annotations
 
 import argparse
+import csv
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from equity_research.data.ingestion.edgar import (
     SAMPLE_ROSTER,
@@ -48,8 +55,18 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         action="append",
         help=(
-            "CIK to ingest (omit '--cik' to ingest the curated SAMPLE_ROSTER). "
-            "May be passed multiple times."
+            "CIK to ingest (omit '--cik' to ingest the curated SAMPLE_ROSTER, "
+            "unless --cik-file is supplied). May be passed multiple times."
+        ),
+    )
+    parser.add_argument(
+        "--cik-file",
+        type=Path,
+        default=None,
+        help=(
+            "CSV file with a 'cik' column to ingest. The output format of "
+            "``scripts.select_backfill_scope`` is compatible. Other columns "
+            "are ignored. Combines with --cik (de-duplicated)."
         ),
     )
     parser.add_argument(
@@ -68,13 +85,63 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _load_ciks_from_file(path: Path) -> list[int]:
+    """Read CIKs from a CSV file (any 'cik' column, header required).
+
+    Zero-padded strings ("0000320193"), plain integers ("320193"), and
+    mixed casing all work. Empty rows / non-integer values are skipped
+    with a warning rather than aborting the run.
+    """
+    if not path.exists():
+        raise FileNotFoundError(f"--cik-file path does not exist: {path}")
+    ciks: list[int] = []
+    seen: set[int] = set()
+    with path.open("r", encoding="utf-8", newline="") as fh:
+        reader = csv.DictReader(fh)
+        if reader.fieldnames is None or "cik" not in reader.fieldnames:
+            raise ValueError(
+                f"--cik-file {path} must have a header with a 'cik' column; "
+                f"found: {reader.fieldnames}"
+            )
+        for row_no, row in enumerate(reader, start=2):
+            raw = (row.get("cik") or "").strip().lstrip("0")
+            if not raw:
+                continue
+            try:
+                cik = int(raw)
+            except ValueError:
+                _log.warning(
+                    "edgar.ingest.cik_file_bad_row",
+                    path=str(path),
+                    row=row_no,
+                    raw=row.get("cik"),
+                )
+                continue
+            if cik in seen:
+                continue
+            seen.add(cik)
+            ciks.append(cik)
+    _log.info("edgar.ingest.cik_file_loaded", path=str(path), count=len(ciks))
+    return ciks
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     configure_logging()
     args = _build_parser().parse_args(argv)
 
+    seen: set[int] = set()
+    ciks: list[int] = []
     if args.cik:
-        ciks: list[int] = list(args.cik)
-    else:
+        for cik in args.cik:
+            if cik not in seen:
+                seen.add(cik)
+                ciks.append(cik)
+    if args.cik_file:
+        for cik in _load_ciks_from_file(args.cik_file):
+            if cik not in seen:
+                seen.add(cik)
+                ciks.append(cik)
+    if not ciks:
         ciks = [issuer.cik for issuer in SAMPLE_ROSTER]
 
     summaries: list[IngestionStats] = []

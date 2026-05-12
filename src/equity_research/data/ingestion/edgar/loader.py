@@ -179,6 +179,20 @@ class EdgarLoader:
         so we close the orphaned open intervals first, then add the new
         ones. All updates happen inside a single ``begin_nested`` so a
         partial failure rolls back to the pre-call state.
+
+        Multi-ticker CIKs: EDGAR can publish multiple "current" tickers
+        for one CIK when the issuer has warrants, preferred series, or
+        multi-class shares (e.g. RUM + RUMBW, MOG-A + MOG-B). Each of
+        those tickers maps to a **different** ``Security`` row in our
+        schema (one ``security_id`` per share class). The loader binds
+        to one Security per CIK (the first match in :meth:`_upsert_security`),
+        so attaching every EDGAR-current ticker as a new open-ended row
+        for that one ``security_id`` is a category error — and would
+        trip the GIST constraint anyway. If an existing row already
+        keeps an open interval for one of the incoming tickers (the
+        canonical case for an EODHD-loaded security), we skip the
+        ``new_codes`` insertion. EODHD remains the source of truth for
+        per-class tickers; EDGAR only enriches the facts.
         """
         if not sub.current_tickers:
             return 0
@@ -190,6 +204,22 @@ class EdgarLoader:
         existing_codes = {t.ticker for t in existing_rows}
         orphans = [t for t in existing_rows if t.valid_to is None and t.ticker not in incoming]
         new_codes = [t for t in sub.current_tickers if t not in existing_codes]
+        # Drop ``new_codes`` when an existing open-ended row for an
+        # incoming ticker is going to stay open — only a rebrand
+        # (orphan present) or a fresh empty security warrants opening
+        # a new interval.
+        has_kept_open = any(
+            t.valid_to is None and t.ticker in incoming for t in existing_rows
+        )
+        if has_kept_open and new_codes:
+            _log.info(
+                "edgar.ingest.skip_extra_tickers",
+                cik=sub.cik,
+                security_id=security.security_id,
+                kept=[t.ticker for t in existing_rows if t.valid_to is None],
+                extra=new_codes,
+            )
+            new_codes = []
         if not orphans and not new_codes:
             return 0
 
