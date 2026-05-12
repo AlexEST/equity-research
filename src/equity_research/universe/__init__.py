@@ -19,7 +19,10 @@ before ``as_of - 1 day`` (i.e., t-1 close) so the membership decision
 for ``as_of`` does not peek at intra-period information.
 """
 
-from equity_research.universe.data_access import UniverseDataReader
+from equity_research.universe.data_access import (
+    UniverseDataReader,
+    UniverseDataReaderPrefetched,
+)
 from equity_research.universe.rules import (
     DEFAULT_EXCLUDED_ASSET_TYPES,
     UniverseBuilder,
@@ -31,4 +34,5 @@ __all__ = [
     "UniverseBuilder",
     "UniverseConfig",
     "UniverseDataReader",
+    "UniverseDataReaderPrefetched",
 ]

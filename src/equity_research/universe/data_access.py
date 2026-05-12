@@ -1,12 +1,14 @@
 """Concrete :class:`UniverseDataAccess` adapter — Postgres + parquet.
 
-Pulls per-security inputs at one ``as_of`` date and assembles a list
-of :class:`UniverseCandidate`. Designed for the SAMPLE_ROSTER scale
-(<100 securities); for the full US universe (~6-8k issuers) the
-per-security parquet read is the dominant cost and would benefit from
-a cross-section pre-read of a single year file. That optimization is
-deliberately deferred — the rule logic is correct at any scale and
-the read pattern can be swapped without touching the rule code.
+Two implementations:
+
+* :class:`UniverseDataReader` — per-security parquet reads at every
+  ``list_candidates`` call. Simple; fine for SAMPLE_ROSTER scale.
+* :class:`UniverseDataReaderPrefetched` — eagerly loads the entire
+  ``prices_daily`` panel (close + volume) into memory once, then
+  answers each call with vectorized as-of lookups. Necessary at
+  full-universe scale (~6-8k securities x N rebalances) where the
+  per-security read pattern is O(N x M) parquet opens.
 
 PIT cutoff: every input is taken at or before ``as_of - 1 day``
 (t-1 close). This includes:
@@ -27,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import date, timedelta
 
+import pandas as pd
 import polars as pl
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -141,4 +144,155 @@ class UniverseDataReader:
         return close, adv
 
 
-__all__ = ["UniverseDataReader"]
+class UniverseDataReaderPrefetched:
+    """Cache-backed :class:`UniverseDataAccess`.
+
+    Loads every year file in the parquet store once at construction
+    into wide DataFrames (close, volume) indexed by date with one
+    column per ``security_id``. Each ``list_candidates`` call answers
+    in O(N_securities) memory ops instead of O(N_securities x N_year_files)
+    parquet opens.
+
+    Memory: roughly 2 x ``n_securities x n_dates x 8`` bytes
+    (close + volume). At full-universe scale (~6.7k cols x ~16k
+    dates) that is around 1.7 GB — a one-shot cost vs hundreds of
+    thousands of per-call parquet opens.
+
+    Same PIT cutoff semantics as :class:`UniverseDataReader`: every
+    input is taken at or before ``as_of - 1 day``.
+    """
+
+    def __init__(self, session: Session, storage: PricesStorage) -> None:
+        self._session = session
+        self._close_panel, self._volume_panel, self._first_bar_map = self._build_panels(storage)
+
+    def list_candidates(self, as_of: date) -> list[UniverseCandidate]:
+        cutoff = as_of - timedelta(days=1)
+        ts_cutoff = pd.Timestamp(cutoff)
+        securities = self._fetch_alive_securities(as_of)
+        shares_map = self._fetch_pit_shares(as_of)
+
+        if self._close_panel.empty:
+            return []
+
+        cutoff_idx = self._close_panel.index.searchsorted(ts_cutoff, side="right") - 1
+        if cutoff_idx < 0:
+            return []
+
+        # Forward-filled close at cutoff and ADV over the trailing 60 trading days
+        # ending at cutoff. Compute once per call, then look up per security.
+        close_window = self._close_panel.iloc[: cutoff_idx + 1]
+        close_at_cutoff = close_window.ffill().iloc[-1]
+        window_start = max(0, cutoff_idx + 1 - _ADV_WINDOW)
+        adv_slice_close = close_window.iloc[window_start:]
+        adv_slice_volume = self._volume_panel.iloc[window_start : cutoff_idx + 1]
+        if len(adv_slice_close) >= _ADV_WINDOW:
+            dollar_volume = (adv_slice_close * adv_slice_volume.astype("float64")).mean()
+        else:
+            # Insufficient window; ADV undefined for this date.
+            dollar_volume = pd.Series(dtype="float64")
+
+        candidates: list[UniverseCandidate] = []
+        for sec in securities:
+            sid = sec.security_id
+            close_val = close_at_cutoff.get(sid)
+            close_t = (
+                float(close_val)
+                if close_val is not None and pd.notna(close_val)
+                else None
+            )
+            adv_val = dollar_volume.get(sid) if not dollar_volume.empty else None
+            adv_t = (
+                float(adv_val)
+                if adv_val is not None and pd.notna(adv_val)
+                else None
+            )
+            candidates.append(
+                UniverseCandidate(
+                    security_id=sid,
+                    asset_type=sec.asset_type,
+                    delisting_date=sec.delisting_date,
+                    listing_first_bar=self._first_bar_map.get(sid),
+                    close_t_minus_1=close_t,
+                    shares_outstanding=shares_map.get(sid),
+                    adv_60d=adv_t,
+                )
+            )
+        return candidates
+
+    # ----- internals -----
+
+    @staticmethod
+    def _build_panels(
+        storage: PricesStorage,
+    ) -> tuple[pd.DataFrame, pd.DataFrame, dict[int, date]]:
+        prices_dir = storage._root / "prices_daily"
+        if not prices_dir.exists():
+            return pd.DataFrame(), pd.DataFrame(), {}
+        frames: list[pd.DataFrame] = []
+        for year_dir in sorted(prices_dir.iterdir()):
+            if not year_dir.is_dir() or not year_dir.name.startswith("year="):
+                continue
+            file_path = year_dir / "prices.parquet"
+            if not file_path.exists():
+                continue
+            year_pl = pl.read_parquet(
+                file_path,
+                columns=["security_id", "date", "close", "volume"],
+            )
+            frames.append(year_pl.to_pandas())
+        if not frames:
+            return pd.DataFrame(), pd.DataFrame(), {}
+        long_df = pd.concat(frames, ignore_index=True)
+        long_df["date"] = pd.to_datetime(long_df["date"])
+        long_df = long_df.sort_values(["security_id", "date"])
+        first_bar = (
+            long_df.groupby("security_id")["date"]
+            .min()
+            .apply(lambda ts: ts.date())
+            .to_dict()
+        )
+        close_panel = long_df.pivot_table(
+            index="date", columns="security_id", values="close", aggfunc="last"
+        ).sort_index()
+        volume_panel = long_df.pivot_table(
+            index="date", columns="security_id", values="volume", aggfunc="last"
+        ).sort_index()
+        return close_panel, volume_panel, first_bar
+
+    def _fetch_alive_securities(self, as_of: date) -> list[Security]:
+        return list(
+            self._session.scalars(
+                sa.select(Security).where(
+                    sa.or_(
+                        Security.delisting_date.is_(None),
+                        Security.delisting_date > as_of,
+                    )
+                )
+            ).all()
+        )
+
+    def _fetch_pit_shares(self, as_of: date) -> dict[int, float]:
+        ranked = (
+            sa.select(
+                FundamentalsFact.security_id.label("security_id"),
+                FundamentalsFact.value.label("value"),
+                sa.func.row_number()
+                .over(
+                    partition_by=FundamentalsFact.security_id,
+                    order_by=FundamentalsFact.filing_date.desc(),
+                )
+                .label("rn"),
+            )
+            .join(MetricDefinition, FundamentalsFact.metric_id == MetricDefinition.metric_id)
+            .where(MetricDefinition.name == _SHARES_METRIC)
+            .where(FundamentalsFact.filing_date < as_of)
+            .subquery()
+        )
+        rows = self._session.execute(
+            sa.select(ranked.c.security_id, ranked.c.value).where(ranked.c.rn == 1)
+        ).all()
+        return {int(sid): float(value) for sid, value in rows}
+
+
+__all__ = ["UniverseDataReader", "UniverseDataReaderPrefetched"]

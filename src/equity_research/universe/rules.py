@@ -153,9 +153,14 @@ class UniverseBuilder:
             return False
         if c.close_t_minus_1 is None or c.close_t_minus_1 < cfg.min_price:
             return False
-        mcap = c.market_cap()
-        if mcap is None or mcap < cfg.min_market_cap:
-            return False
+        # Market-cap floor is only enforced when configured > 0. With
+        # ``min_market_cap == 0`` the filter is disabled entirely, so a
+        # missing ``shares_outstanding`` (i.e. EDGAR fundamentals not
+        # loaded) does not silently zero the universe out.
+        if cfg.min_market_cap > 0:
+            mcap = c.market_cap()
+            if mcap is None or mcap < cfg.min_market_cap:
+                return False
         return c.adv_60d is not None and c.adv_60d >= cfg.min_adv_60d
 
     def _apply_buffer_band(

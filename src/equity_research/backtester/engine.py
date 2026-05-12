@@ -34,8 +34,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
+from typing import Protocol
 
 import pandas as pd
+import polars as pl
 
 from equity_research.backtester.costs import TransactionCostModel
 from equity_research.backtester.rates import (
@@ -51,7 +53,6 @@ from equity_research.backtester.scheduling import (
     BacktestConfig,
     get_rebalance_dates,
 )
-from equity_research.data.ingestion.eodhd.storage import PricesStorage
 from equity_research.logging import get_logger
 from equity_research.portfolio.base import PortfolioConstructor
 from equity_research.universe.rules import UniverseBuilder
@@ -59,6 +60,16 @@ from equity_research.universe.rules import UniverseBuilder
 _log = get_logger(__name__)
 
 SignalFn = Callable[[date, set[int]], pd.Series]
+
+
+class PricesReader(Protocol):
+    """Subset of :class:`PricesStorage` the engine actually needs.
+
+    Allows passing in adapters (e.g. cached / prefetched stores) that
+    don't subclass ``PricesStorage`` but still answer ``read_security``.
+    """
+
+    def read_security(self, security_id: int) -> pl.DataFrame: ...
 
 
 @dataclass(frozen=True)
@@ -73,7 +84,7 @@ class EngineDependencies:
     portfolio: PortfolioConstructor
     cost_model: TransactionCostModel
     rate_provider: RiskFreeRateProvider
-    prices_storage: PricesStorage
+    prices_storage: PricesReader
     signal_fn: SignalFn
 
 
@@ -146,6 +157,15 @@ class BacktestEngine:
                 # rebalance after the first — a subtle but
                 # systematic bias that flatters net returns.
                 prev_weights = weights_period.iloc[-1].astype("float64")
+                # Compound the running NAV through the period so the
+                # next rebalance's cost mark reflects actual equity,
+                # not (initial_capital - cumulative_costs). Without
+                # this, the equity curve resets to a near-flat line
+                # at every rebalance, wiping all compounded growth.
+                if not returns_period.empty:
+                    portfolio_value = portfolio_value * float(
+                        (1.0 + returns_period).prod()
+                    )
             else:
                 # No price data observed in the holding period: nothing
                 # drifted, so the targets we just set are still the
@@ -161,19 +181,37 @@ class BacktestEngine:
                 portfolio_value=portfolio_value,
             )
 
-        stitched_returns = stitch_period_returns(period_returns)
-        stitched_returns = stitched_returns.rename("portfolio_return")
+        stitched_gross = stitch_period_returns(period_returns)
+        stitched_gross = stitched_gross.rename("portfolio_return_gross")
 
         equity_curve = self._equity_curve(
-            stitched_returns,
+            stitched_gross,
             initial_capital=initial_capital,
             cost_marks=portfolio_value_marks,
         )
 
+        # Net daily returns derived from the equity curve (which the
+        # engine has already rebased to ``portfolio_value_marks`` at
+        # every rebalance, capturing the cost drag). Using net for
+        # the headline metrics is what makes cost sensitivity reruns
+        # actually differ.
+        #
+        # First-day return is anchored to ``initial_capital`` so the
+        # opening rebalance's cost is not lost from the compounded
+        # series. Without this, ``(1+daily_net).prod() - 1`` differs
+        # from ``equity_curve[-1]/initial_capital - 1`` by exactly
+        # the first-day cost ratio.
+        if not equity_curve.empty:
+            daily_net = equity_curve.pct_change().rename("portfolio_return")
+            daily_net.iloc[0] = float(equity_curve.iloc[0] / initial_capital - 1.0)
+            daily_net = daily_net.fillna(0.0)
+        else:
+            daily_net = pd.Series(dtype="float64", name="portfolio_return")
+
         rf_annual = self._deps.rate_provider.get_rates(start, end)
         excess = (
-            daily_excess_returns(stitched_returns, rf_annual)
-            if not stitched_returns.empty
+            daily_excess_returns(daily_net, rf_annual)
+            if not daily_net.empty
             else pd.Series(dtype="float64", name="excess_return")
         )
 
@@ -186,8 +224,12 @@ class BacktestEngine:
             costs_df.index = pd.to_datetime(costs_df.index)
 
         return BacktestResults(
-            daily_total_returns=stitched_returns.astype("float64"),
-            daily_gross_returns=stitched_returns.astype("float64"),
+            # Net of costs — drives total_return / annualised /
+            # Sharpe / Sortino so cost sensitivity reruns produce
+            # genuinely different numbers.
+            daily_total_returns=daily_net.astype("float64"),
+            # Pre-cost series kept for transparency / decomposition.
+            daily_gross_returns=stitched_gross.astype("float64"),
             daily_excess_returns=excess.astype("float64"),
             daily_portfolio_value=equity_curve,
             weights_history=weights_history_df,
@@ -209,7 +251,7 @@ class BacktestEngine:
             sliced = history.filter(history["date"] <= target_date).sort("date").tail(1)
             if sliced.is_empty():
                 continue
-            out[int(sid)] = float(sliced["close"][0])
+            out[int(sid)] = float(sliced["adjusted_close"][0])
         return pd.Series(out, name="close", dtype="float64")
 
     def _prices_window(
@@ -232,7 +274,7 @@ class BacktestEngine:
             if sliced.is_empty():
                 continue
             series = pd.Series(
-                sliced["close"].to_list(),
+                sliced["adjusted_close"].to_list(),
                 index=pd.to_datetime(sliced["date"].to_list()),
                 name=int(sid),
                 dtype="float64",
@@ -265,14 +307,15 @@ class BacktestEngine:
 
         running = initial_capital
         values: list[float] = []
-        first_day = True
         for ts, ret in returns.items():
             ts_date = ts.date() if hasattr(ts, "date") else ts
-            if ts_date in cost_marks and not first_day:
+            # Apply the cost mark on every rebalance date — including
+            # the very first day. Skipping the first rebalance loses
+            # its opening cost from the equity curve entirely.
+            if ts_date in cost_marks:
                 running = cost_marks[ts_date]
             running = running * (1.0 + float(ret))
             values.append(running)
-            first_day = False
         return pd.Series(values, index=returns.index, name="portfolio_value", dtype="float64")
 
 

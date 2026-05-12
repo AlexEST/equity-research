@@ -161,4 +161,53 @@ class PricesStorage:
         tmp.replace(path)
 
 
-__all__ = ["PRICES_SCHEMA", "PricesStorage"]
+class PrefetchedPricesStorage:
+    """Adapter mirroring :meth:`PricesStorage.read_security` but
+    answering from an in-memory cache built once at construction.
+
+    Use this in workloads that call ``read_security`` repeatedly per
+    ``security_id`` (the engine reads it from ``_prices_at`` and
+    ``_prices_window`` once per rebalance per traded security). At
+    full-universe scale (~7k securities x 180 rebalances) the
+    per-call parquet open dominates wall time; preloading all years
+    once trades ~500 MB of memory for two orders of magnitude
+    fewer file opens.
+
+    The interface is intentionally narrow: only ``read_security`` is
+    implemented because that is what the engine and signal layer
+    use. ``upsert_*`` methods are not provided — this adapter is
+    read-only and meant for backtest runs.
+    """
+
+    def __init__(self, source: PricesStorage) -> None:
+        self._cache: dict[int, pl.DataFrame] = {}
+        prices_dir = source._root / "prices_daily"
+        if not prices_dir.exists():
+            return
+        # Streaming concat: read each year file once, append to the
+        # per-security list, concat at the end.
+        per_sid_parts: dict[int, list[pl.DataFrame]] = {}
+        for year_dir in sorted(prices_dir.iterdir()):
+            if not year_dir.is_dir() or not year_dir.name.startswith("year="):
+                continue
+            file_path = year_dir / "prices.parquet"
+            if not file_path.exists():
+                continue
+            year_pl = pl.read_parquet(file_path)
+            for (sid_value,), group in year_pl.group_by(["security_id"]):
+                per_sid_parts.setdefault(int(sid_value), []).append(group)
+        for sid, parts in per_sid_parts.items():
+            self._cache[sid] = pl.concat(parts, how="vertical").sort("date")
+
+    def read_security(self, security_id: int) -> pl.DataFrame:
+        df = self._cache.get(int(security_id))
+        if df is None:
+            return _empty_frame()
+        return df
+
+    @property
+    def n_cached(self) -> int:
+        return len(self._cache)
+
+
+__all__ = ["PRICES_SCHEMA", "PrefetchedPricesStorage", "PricesStorage"]
