@@ -24,6 +24,15 @@ Design notes:
 
 from __future__ import annotations
 
+from .cik_resolver import (
+    CikResolution,
+    CikResolver,
+    SecRegistry,
+    SecurityIdentifiers,
+    Source,
+    fetch_sec_ticker_registry,
+    load_overrides,
+)
 from .client import EdgarClient, EdgarHTTPError, RateLimiter
 from .loader import EdgarLoader, IngestionStats
 from .metrics import CORE_METRICS, CoreMetric
@@ -33,6 +42,8 @@ from .sample_roster import SAMPLE_ROSTER, SampleIssuer
 __all__ = [
     "CORE_METRICS",
     "SAMPLE_ROSTER",
+    "CikResolution",
+    "CikResolver",
     "CoreMetric",
     "EdgarClient",
     "EdgarHTTPError",
@@ -41,6 +52,11 @@ __all__ = [
     "ParsedFact",
     "RateLimiter",
     "SampleIssuer",
+    "SecRegistry",
+    "SecurityIdentifiers",
+    "Source",
+    "fetch_sec_ticker_registry",
+    "load_overrides",
     "parse_company_facts",
     "parse_submissions",
 ]

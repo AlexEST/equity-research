@@ -43,7 +43,10 @@ desktop.ini
 
 # Project data (never commit data files). Anchored to repo root so it doesn't
 # also exclude `src/equity_research/data/`, which is the data-layer package.
-/data/
+# Ignore everything under data/ except the small user-editable config files
+# that the resolver / loader need to be reproducible across machines.
+/data/*
+!/data/cik_overrides.csv
 *.parquet
 *.feather
 *.duckdb

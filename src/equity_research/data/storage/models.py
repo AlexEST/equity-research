@@ -104,15 +104,17 @@ class Security(Base):
     (ticker, exchange) are stored either in dedicated history tables
     (:class:`SecurityTicker`) or as the most-recent value here.
 
-    ``cik`` is unique because the SEC assigns one per filer; ``isin`` is
-    unique but nullable since not every issuer has one (e.g., some private
+    ``cik`` is indexed but **not** unique: multi-class issuers (BRK-A and
+    BRK-B, GOOGL and GOOG, plus a long tail of preferred / baby-bond
+    series) legitimately share the parent's CIK. ``isin`` is unique
+    but nullable since not every issuer has one (e.g., some private
     OTC stocks).
     """
 
     __tablename__ = "securities"
 
     security_id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
-    cik: Mapped[str | None] = mapped_column(sa.String(10), unique=True, nullable=True)
+    cik: Mapped[str | None] = mapped_column(sa.String(10), index=True, nullable=True)
     isin: Mapped[str | None] = mapped_column(sa.String(12), unique=True, nullable=True)
     name: Mapped[str] = mapped_column(sa.Text)
     asset_type: Mapped[str] = mapped_column(sa.String(16))
