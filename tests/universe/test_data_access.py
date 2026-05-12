@@ -68,10 +68,22 @@ def _seed_bars(
     security_id: int,
     ticker: str,
     bars: list[tuple[date, float, int]],
+    adjusted_closes: list[float] | None = None,
 ) -> None:
-    """Bars: list of (date, close, volume)."""
+    """Bars: list of (date, close, volume).
+
+    ``adjusted_closes``: optional per-bar override for the
+    ``adjusted_close`` column. Defaults to ``close`` (no split or
+    dividend adjustment), matching the SAMPLE_ROSTER pattern. Tests
+    exercising the EODHD split-adjustment convention should pass
+    explicit values.
+    """
     if not bars:
         return
+    if adjusted_closes is None:
+        adjusted_closes = [b[1] for b in bars]
+    if len(adjusted_closes) != len(bars):
+        raise ValueError("adjusted_closes length must match bars length")
     frame = pl.DataFrame(
         {
             "security_id": [security_id] * len(bars),
@@ -82,7 +94,7 @@ def _seed_bars(
             "low": [b[1] for b in bars],
             "close": [b[1] for b in bars],
             "volume": [b[2] for b in bars],
-            "adjusted_close": [b[1] for b in bars],
+            "adjusted_close": adjusted_closes,
         },
         schema=PRICES_SCHEMA,
     )
@@ -192,3 +204,82 @@ def test_reader_pit_shares_uses_latest_filing_before_as_of(
     cands = reader.list_candidates(as_of=date(2024, 5, 1))
     assert len(cands) == 1
     assert cands[0].shares_outstanding == 15_300_000_000.0
+
+
+def test_adv_uses_adjusted_close_x_volume_after_a_split(
+    db_session: Session, tmp_path: Path
+) -> None:
+    """EODHD convention: ``close`` is raw historical, ``volume`` is
+    back-adjusted to current shares, and ``adjusted_close`` is back-
+    adjusted to the current-share frame. The correct economic dollar
+    volume is therefore ``adjusted_close * volume`` — both in the same
+    frame. The pre-fix code used ``close * volume`` and over-stated
+    ADV by the cumulative split ratio on pre-split bars.
+
+    This test seeds a 60-bar window where a 10:1 split happens halfway
+    through: pre-split bars have raw close $1000 and adjusted close
+    $100 (the split factor); post-split bars have both at $100. The
+    expected ADV is uniform across the window — every bar contributes
+    the same ``$100 * 1M = $100M``. Under the buggy formula pre-split
+    bars would contribute ``$1000 * 1M = $1B`` and inflate ADV by 5.5x.
+    """
+    sec = _seed_security(db_session, name="Splitter")
+    storage = PricesStorage(tmp_path / "parquet")
+    pre_split = [
+        (date(2024, 1, 1) + timedelta(days=i), 1000.0, 1_000_000)
+        for i in range(30)
+    ]
+    post_split = [
+        (date(2024, 1, 31) + timedelta(days=i), 100.0, 1_000_000)
+        for i in range(30)
+    ]
+    adj_closes = [100.0] * 60
+    _seed_bars(
+        storage,
+        security_id=sec.security_id,
+        ticker="SPLT",
+        bars=pre_split + post_split,
+        adjusted_closes=adj_closes,
+    )
+
+    reader = UniverseDataReader(db_session, storage)
+    cands = reader.list_candidates(as_of=date(2024, 4, 1))
+    assert len(cands) == 1
+    # Each bar contributes adj_close * volume = $100 * 1M = $100M;
+    # mean across 60 bars is $100M.
+    assert cands[0].adv_60d == pytest.approx(100_000_000.0)
+
+
+def test_adv_drops_vendor_sentinel_bars(
+    db_session: Session, tmp_path: Path
+) -> None:
+    """A small number of repeatedly reverse-split micro-caps ship with
+    ``adjusted_close = 999_999.9999`` — a vendor placeholder. Including
+    those bars in ADV gives nonsense (trillions of dollars per day).
+    The reader detects them via the ``adjusted_close / close`` ratio
+    and skips them. With fewer than 60 usable bars, ADV is undefined
+    (None) rather than under-stated.
+    """
+    sec = _seed_security(db_session, name="Sentinel Co")
+    storage = PricesStorage(tmp_path / "parquet")
+    bars = [
+        (date(2024, 1, 1) + timedelta(days=i), 1.0, 1_000_000)
+        for i in range(60)
+    ]
+    # First 10 bars carry the vendor sentinel.
+    adj_closes = [999_999.9999] * 10 + [1.0] * 50
+    _seed_bars(
+        storage,
+        security_id=sec.security_id,
+        ticker="SENT",
+        bars=bars,
+        adjusted_closes=adj_closes,
+    )
+
+    reader = UniverseDataReader(db_session, storage)
+    cands = reader.list_candidates(as_of=date(2024, 3, 15))
+    assert len(cands) == 1
+    # Sentinel-filtered window is only 50 bars; ADV refuses to compute.
+    assert cands[0].adv_60d is None
+    # close at t-1 remains valid (raw close, no sentinel involvement).
+    assert cands[0].close_t_minus_1 == 1.0

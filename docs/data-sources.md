@@ -181,6 +181,63 @@ Survivorship handling: the loader pulls `?delisted=0` and
 placeholder; the precise delisting date is recovered later in step 4b
 from each issuer's last `/eod` bar.
 
+## EDGAR backfill scope (step 6)
+
+The EDGAR loader keys every issuer on CIK. To keep the per-CIK API
+volume tractable (the SEC fair-access policy caps clients at 10 rps)
+we backfill only the subset of CIK-resolved securities that *could*
+realistically belong to the trading universe over the validation
+window.
+
+Scope rule (see `scripts/select_backfill_scope.py`):
+
+* ``securities.cik`` already populated by the CIK resolver
+  (`scripts/resolve_ciks.py`).
+* Median **60-day mean dollar volume over the window 2020-2024** is
+  at least $10M. "Median over the window" is robust to one-off
+  liquidity spikes and recent IPOs whose tail is short.
+* Not delisted before the window start. We want representative
+  recent liquidity, not historical defunct large-caps.
+
+The output is `data/edgar_backfill_scope.csv`
+(`rank, security_id, cik, ticker, name, median_adv60_usd`). The CLI
+also prints the top-50 and bottom-50 by liquidity for a visual
+sanity check before the operator kicks off the actual backfill.
+
+### EODHD price / volume convention (load-bearing for dollar volume)
+
+EODHD's `/eod` payload uses an asymmetric adjustment convention that
+catches engineers out:
+
+| Field | Convention |
+| --- | --- |
+| `close` | Raw historical price as printed on the bar's date. |
+| `volume` | Back-adjusted to **current-share equivalents** (post-split shares). |
+| `adjusted_close` | Back-adjusted to "what one current share would be worth" on the bar's date (raw close × cumulative split / dividend factor). |
+
+So the economically-correct dollar volume on each bar is
+``adjusted_close * volume`` — both quantities live in the current-share
+frame of reference. Using ``close * volume`` mixes raw price with
+adjusted quantity and over-states dollar volume by the cumulative
+split ratio:
+
+* NVDA pre-2024-split: raw close $1224 × volume 528M shares
+  (post-split equivalent) → ``close * volume = $647B`` (wrong) vs
+  ``adjusted_close * volume = $64B`` (correct).
+* The 2024-06-07 10:1 NVDA split is the most visible case; the
+  same effect applies (more modestly) to every issuer with a split
+  in our window.
+
+### Vendor-sentinel filter
+
+A small number of repeatedly reverse-split micro-caps (EJH, CISS,
+etc.) ship with `adjusted_close = 999_999.9999` — a vendor placeholder
+for "we can't compute a clean adjustment factor". Including those
+bars in a median ADV calc produces nonsense ($1.27 trillion / day for
+EJH); the selector drops bars where ``adjusted_close / close > 1000``
+(no realistic cumulative split factor over a 14-year window exceeds
+~50x, so any ratio above 1000 is unambiguously the sentinel).
+
 ## Secret handling
 
 Both vendors use `.env`-loaded keys read through

@@ -45,6 +45,24 @@ from equity_research.universe.rules import UniverseCandidate
 _SHARES_METRIC = "shares_outstanding"
 _ADV_WINDOW = 60  # trading days
 
+# EODHD convention: ``close`` is the raw historical price, ``volume`` is
+# back-adjusted to current-share equivalents, and ``adjusted_close`` is
+# back-adjusted to "what one current share would be worth on that bar".
+# So the economically-correct dollar volume on each bar is
+# ``adjusted_close * volume`` — both in the same current-share frame.
+# Mixing raw price with adjusted quantity over-states dollar volume by
+# the cumulative split ratio (NVDA pre-2024-split: $647B/day under the
+# wrong formula vs $64B/day actual). See docs/data-sources.md for the
+# full convention table.
+#
+# A small number of reverse-split micro-caps ship with
+# ``adjusted_close = 999_999.9999`` — a vendor placeholder for "we can't
+# compute a clean adjustment". Bars whose ``adjusted_close / close``
+# ratio exceeds this threshold are dropped from ADV: no realistic
+# cumulative split factor over a 14-year window crosses 50x; anything
+# above 1000x is unambiguously the sentinel.
+_MAX_REASONABLE_ADJ_RATIO = 1000.0
+
 
 class UniverseDataReader:
     """Concrete :class:`UniverseDataAccess` backed by Postgres + parquet."""
@@ -127,7 +145,17 @@ class UniverseDataReader:
         bars: pl.DataFrame,
         cutoff: date,
     ) -> tuple[float | None, float | None]:
-        """Extract (close at t-1, ADV over the 60-day window ending t-1)."""
+        """Extract (close at t-1, ADV over the 60-day window ending t-1).
+
+        ``close`` is the **raw** price at t-1 — that is what an investor
+        would have paid on the bar, so the $5 price floor in the rule
+        layer applies to this number rather than the back-adjusted one.
+
+        ``adv`` is the mean of ``adjusted_close * volume`` over the
+        trailing 60 bars, with vendor-sentinel bars filtered out. See
+        the module-level note for the EODHD adjustment convention and
+        why this formula is the correct one.
+        """
         if bars.is_empty():
             return None, None
         before_cutoff = bars.filter(pl.col("date") <= cutoff).sort("date")
@@ -137,8 +165,17 @@ class UniverseDataReader:
         window = before_cutoff.tail(_ADV_WINDOW)
         if window.height < _ADV_WINDOW:
             return close, None
-        dollar_volumes: Iterable[float] = window.with_columns(
-            (pl.col("close") * pl.col("volume").cast(pl.Float64)).alias("dv")
+        clean = window.filter(
+            (pl.col("close") > 0.0)
+            & (pl.col("adjusted_close") / pl.col("close") <= _MAX_REASONABLE_ADJ_RATIO)
+        )
+        if clean.height < _ADV_WINDOW:
+            # Sentinel-driven exclusion left us with fewer than 60 usable
+            # bars; refuse to compute a partial ADV rather than silently
+            # under-state it.
+            return close, None
+        dollar_volumes: Iterable[float] = clean.with_columns(
+            (pl.col("adjusted_close") * pl.col("volume").cast(pl.Float64)).alias("dv")
         )["dv"].to_list()
         adv = sum(dollar_volumes) / _ADV_WINDOW
         return close, adv
@@ -164,7 +201,11 @@ class UniverseDataReaderPrefetched:
 
     def __init__(self, session: Session, storage: PricesStorage) -> None:
         self._session = session
-        self._close_panel, self._volume_panel, self._first_bar_map = self._build_panels(storage)
+        (
+            self._close_panel,
+            self._dv_panel,
+            self._first_bar_map,
+        ) = self._build_panels(storage)
 
     def list_candidates(self, as_of: date) -> list[UniverseCandidate]:
         cutoff = as_of - timedelta(days=1)
@@ -184,10 +225,11 @@ class UniverseDataReaderPrefetched:
         close_window = self._close_panel.iloc[: cutoff_idx + 1]
         close_at_cutoff = close_window.ffill().iloc[-1]
         window_start = max(0, cutoff_idx + 1 - _ADV_WINDOW)
-        adv_slice_close = close_window.iloc[window_start:]
-        adv_slice_volume = self._volume_panel.iloc[window_start : cutoff_idx + 1]
-        if len(adv_slice_close) >= _ADV_WINDOW:
-            dollar_volume = (adv_slice_close * adv_slice_volume.astype("float64")).mean()
+        dv_slice = self._dv_panel.iloc[window_start : cutoff_idx + 1]
+        if len(dv_slice) >= _ADV_WINDOW:
+            # ``mean`` skips NaN by default — exactly what we want for
+            # vendor-sentinel bars zeroed-out by ``_build_panels``.
+            dollar_volume = dv_slice.mean()
         else:
             # Insufficient window; ADV undefined for this date.
             dollar_volume = pd.Series(dtype="float64")
@@ -226,6 +268,19 @@ class UniverseDataReaderPrefetched:
     def _build_panels(
         storage: PricesStorage,
     ) -> tuple[pd.DataFrame, pd.DataFrame, dict[int, date]]:
+        """Eagerly read every year file into three wide panels.
+
+        Returns (close_panel, dv_panel, first_bar_map):
+
+        * ``close_panel`` — raw close. The rule layer's $5 price floor
+          tests this directly (the floor is a "no penny stocks" rule
+          about what an investor would pay on the rebalance date, not
+          a back-adjusted equivalent).
+        * ``dv_panel`` — pre-computed ``adjusted_close * volume`` with
+          vendor-sentinel bars set to NaN. ADV calculation downstream
+          is just ``mean()`` over the trailing window, which skips NaN
+          automatically.
+        """
         prices_dir = storage._root / "prices_daily"
         if not prices_dir.exists():
             return pd.DataFrame(), pd.DataFrame(), {}
@@ -238,7 +293,7 @@ class UniverseDataReaderPrefetched:
                 continue
             year_pl = pl.read_parquet(
                 file_path,
-                columns=["security_id", "date", "close", "volume"],
+                columns=["security_id", "date", "close", "adjusted_close", "volume"],
             )
             frames.append(year_pl.to_pandas())
         if not frames:
@@ -252,13 +307,22 @@ class UniverseDataReaderPrefetched:
             .apply(lambda ts: ts.date())
             .to_dict()
         )
+        # Dollar volume in current-share equivalents (see module note).
+        # Sentinel rows get NaN so ``mean()`` skips them downstream.
+        adj = long_df["adjusted_close"].astype("float64")
+        raw = long_df["close"].astype("float64")
+        vol = long_df["volume"].astype("float64")
+        ratio = adj / raw.where(raw > 0.0)
+        sentinel_mask = ~(ratio <= _MAX_REASONABLE_ADJ_RATIO)
+        long_df["dv"] = adj * vol
+        long_df.loc[sentinel_mask, "dv"] = pd.NA
         close_panel = long_df.pivot_table(
             index="date", columns="security_id", values="close", aggfunc="last"
         ).sort_index()
-        volume_panel = long_df.pivot_table(
-            index="date", columns="security_id", values="volume", aggfunc="last"
+        dv_panel = long_df.pivot_table(
+            index="date", columns="security_id", values="dv", aggfunc="last"
         ).sort_index()
-        return close_panel, volume_panel, first_bar
+        return close_panel, dv_panel, first_bar
 
     def _fetch_alive_securities(self, as_of: date) -> list[Security]:
         return list(
