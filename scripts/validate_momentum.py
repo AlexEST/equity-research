@@ -172,11 +172,19 @@ def main(argv: list[str] | None = None) -> int:
     cached_storage = PrefetchedPricesStorage(storage)
     _log.info("validate.prices_cached", n_securities=cached_storage.n_cached)
 
+    # Top-1000 by mcap with a 10% Russell-style buffer band: members
+    # who drop just below the cutoff stay in to suppress noise-driven
+    # rebalance churn. EDGAR fundamentals were backfilled in step 1
+    # (see scripts/resolve_ciks.py + scripts/ingest_edgar.py), so the
+    # mcap floor is now live and ranking is on real shares_outstanding
+    # x raw close.
     universe_config = UniverseConfig(
         min_price=5.0,
-        min_market_cap=0.0,  # disabled — EDGAR fundamentals not loaded
+        min_market_cap=1_000_000_000.0,
         min_adv_60d=5_000_000.0,
         min_listing_days=252,
+        max_universe_size=1000,
+        buffer_band_pct=0.10,
     )
 
     _log.info("validate.start", start=str(args.start), end=str(args.end))
@@ -659,11 +667,14 @@ def _render_report(
 
 {exposure_line}
 
-> Universe deviation: `min_market_cap=0` (EDGAR fundamentals not
-> backfilled in this run). Filters retained: price >= ${universe_config.min_price:.0f},
-> ADV60 >= ${universe_config.min_adv_60d:,.0f}, listing_days >= {universe_config.min_listing_days},
-> Common+Preferred only on NYSE / NASDAQ / AMEX. Documented as a
-> known deviation; full Russell-N-equivalent run is a follow-up.
+> Universe: top-{universe_config.max_universe_size} by market cap
+> with {universe_config.buffer_band_pct:.0%} buffer band. Hard filters:
+> price >= ${universe_config.min_price:.0f},
+> ADV60 >= ${universe_config.min_adv_60d:,.0f},
+> mcap >= ${universe_config.min_market_cap:,.0f},
+> listing_days >= {universe_config.min_listing_days},
+> common stock on NYSE / NASDAQ / AMEX.
+> Market cap = EDGAR shares_outstanding x raw close at t-1.
 
 ## Headline metrics (net of costs)
 
@@ -926,15 +937,12 @@ def _format_universe_block(universe_sizes: pd.Series) -> str:
         lines.extend(f"* {row}" for row in rows)
         lines.append("")
         lines.append(
-            "The dip is small (single-digit percent) because the "
-            "$5 price floor catches only the tail of the price "
-            "distribution, ADV60 is computed on a 60-day window so "
-            "the volatility-driven volume surge actually *increases* "
-            "ADV in the immediate aftermath, and `min_market_cap=0` "
-            "in this run (EDGAR fundamentals not loaded) means the "
-            "market-cap floor that would normally cull stressed "
-            "small-caps is disabled. With EDGAR loaded the dip would "
-            "be deeper. Documented as a known deviation."
+            "Top-1000-by-mcap universes are dominated by names whose "
+            "market cap stays comfortably above the $1B floor through "
+            "the COVID drawdown, so the dip magnitude is small even "
+            "with the mcap filter live. The 10% buffer band also "
+            "keeps marginal members in across the trough rather than "
+            "letting them churn out and back in."
         )
     return "\n".join(lines)
 
