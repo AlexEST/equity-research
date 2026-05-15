@@ -1,5 +1,4 @@
 {
-  "defaultMode": "acceptEdits",
   "env": {
     "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"
   },
@@ -13,6 +12,27 @@
       "Bash(uv *)",
       "Bash(pytest *)",
       "Bash(git *)",
+      "Bash(cd *)",
+      "PowerShell(uv *)",
+      "PowerShell(git *)",
+      "PowerShell(uv run *)",
+      "PowerShell(uv run pytest *)",
+      "PowerShell(uv run python *)",
+      "PowerShell(uv run python)",
+      "PowerShell(uv run ruff *)",
+      "PowerShell(uv run mypy *)",
+      "PowerShell(uv run black *)",
+      "PowerShell(uv run jupyter *)",
+      "PowerShell(uv run ipython *)",
+      "PowerShell(uv run streamlit *)",
+      "PowerShell(pytest *)",
+      "PowerShell(pytest)",
+      "PowerShell(python *)",
+      "PowerShell(python)",
+      "PowerShell(ruff *)",
+      "PowerShell(mypy *)",
+      "PowerShell(black *)",
+      "PowerShell(jupyter *)",
       "PowerShell(uv:*)",
       "PowerShell(uv run:*)",
       "PowerShell(pytest:*)",
@@ -93,7 +113,23 @@
       "Bash(uv run *)",
       "Bash(docker compose *)",
       "Bash(git add *)",
-      "Bash(git commit -m ' *)"
+      "Bash(git commit -m ' *)",
+      "Bash(mkdir -p logs)",
+      "PowerShell(if \\(-not \\(Test-Path .gitignore\\)\\) { New-Item .gitignore -ItemType File }; if \\(\\(Get-Content .gitignore -Raw -ErrorAction SilentlyContinue\\) -notmatch '^logs/'\\) { Add-Content .gitignore \"`nlogs/`n\" }; Get-Content .gitignore | Select-Object -Last 5)",
+      "PowerShell(docker compose ps 2>&1)",
+      "Bash(tasklist)",
+      "Bash(findstr /i \"python\")",
+      "PowerShell(docker compose ps)",
+      "PowerShell(Get-PSDrive E | Select-Object Used,Free,@{N='Free GB';E={[math]::Round\\($_.Free/1GB,1\\)}}; Get-ChildItem \"e:/01_CODE/01_TRADING/equity-research/data/parquet/prices_daily\" -Recurse | Measure-Object -Property Length -Sum | Select-Object @{N='Parquet GB';E={[math]::Round\\($_.Sum/1GB,2\\)}})",
+      "Bash(taskkill /PID 20852 /F)",
+      "Bash(taskkill /PID 3760 /F)",
+      "PowerShell(Stop-Process -Id 20852,3760 -Force -ErrorAction SilentlyContinue)",
+      "PowerShell(Stop-Process -Force)",
+      "Bash(Get-Content \"C:\\\\Users\\\\Alex\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\e--01-CODE-01-TRADING-equity-research\\\\454c35db-40a9-44b6-a21b-bc8feb39004d\\\\tasks\\\\bd26bbvxp.output\")",
+      "Bash(Select-Object -Last 50)",
+      "PowerShell($lines = Get-Content logs/validate_v3.log; $unique = @{}; foreach \\($l in $lines\\) { if \\($l -match '\"as_of\": \"\\(\\\\d{4}-\\\\d{2}-\\\\d{2}\\)\", \"size\": \\(\\\\d+\\)'\\) { $d = $matches[1]; $s = [int]$matches[2]; if \\(-not $unique.ContainsKey\\($d\\)\\) { $unique[$d] = $s } } }; $sorted = $unique.GetEnumerator\\(\\) | Sort-Object Name; $sorted | ForEach-Object { \"$\\($_.Key\\),$\\($_.Value\\)\" } | Set-Content -Path logs/_universe_sizes_extracted.csv -Encoding utf8; \"Extracted $\\($sorted.Count\\) rows to logs/_universe_sizes_extracted.csv\")",
+      "PowerShell(\\(Get-Content logs/validate_v6.log | Measure-Object -Line\\).Lines)",
+      "Bash(PYTHONIOENCODING=utf-8 uv run python -c ' *)"
     ],
     "deny": [
       "Read(./.env)",
@@ -114,5 +150,6 @@
     "additionalDirectories": [
       "C:\\Users\\Alex\\.claude\\projects\\e--01-CODE-01-TRADING-equity-research"
     ]
-  }
+  },
+  "defaultMode": "acceptEdits"
 }
