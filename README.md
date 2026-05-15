@@ -1,10 +1,18 @@
 # equity-research
 
-Personal systematic equity factor research platform for cross-sectional US equity strategies (Russell 1000–3000 universe, daily rebalance).
+Personal systematic equity factor research platform for cross-sectional
+US equity strategies. PIT-correct bitemporal data layer, survivorship-
+free universe, EDGAR-sourced fundamentals, and an explicit-cost
+backtester. Built single-user, research-grade.
 
-**Status:** early bootstrap. Data layer is being built first; backtester and strategy library follow.
+**Status:** platform complete (data layer + backtester + walk-forward
++ reporting); first research cycle is closed — see
+[Research findings](#research-findings) below for the honest summary.
 
-> **Not** a fund product. Single-user research-grade infra. Priority: data integrity (point-in-time correctness, survivorship-bias-free, realistic costs) over feature breadth.
+> **Not** a fund product. Priority: data integrity (point-in-time
+> correctness, survivorship-bias-free, realistic costs) over feature
+> breadth. A clean negative result is treated as a successful research
+> output, not a problem to engineer around.
 
 ## Design principles
 
@@ -15,27 +23,106 @@ Personal systematic equity factor research platform for cross-sectional US equit
 
 ## Build order
 
-The project is built in checkpointed steps; each step is reviewed before moving on.
+The platform was built in checkpointed steps; each step shipped with
+tests and a brief design doc.
 
 | Step | Scope | Status |
 | ---- | ----- | ------ |
-| 1 | Project bootstrap (tooling, package skeleton, logging/config, CI-ready) | done |
+| 1 | Project bootstrap (tooling, package skeleton, logging/config) | done |
 | 2 | PostgreSQL schema + migrations (bitemporal fundamentals, securities, corporate actions, universe membership) | done |
 | 3 | SEC EDGAR fundamentals ingestion (rate-limited, point-in-time) | done |
 | 4 | EODHD daily prices + corporate actions + survivorship-free universe + sanity reports | done |
 | 5a | Universe construction (criteria + optional top-N + Russell-style buffer band) | done |
 | 5b | Rebalance scheduling (NYSE calendar; daily/weekly/monthly/quarterly) | done |
 | 5c-i | Portfolio constructors (LongOnlyDecile, LongShortDecile) | done |
-| 5c-ii | Transaction costs (spread + commission + borrow) | done |
+| 5c-ii | Transaction costs (flat: spread + commission + borrow; tiered: per-mcap spread) | done |
 | 5c-iii-A | Returns core (daily portfolio aggregation + weight drift) | done |
-| 5c-iii-B | Risk-free rates (Flat + FRED 3M T-bill via fredapi) + BacktestResults metrics (Sharpe, Sortino, max DD, Calmar) | done |
+| 5c-iii-B | Risk-free rates (Flat + FRED 3M T-bill) + BacktestResults metrics (Sharpe, Sortino, max DD, Calmar, t-stat, 95% CI) | done |
 | 5c-iii-C | Backtester engine (full pipeline composition) | done |
 | 5d | Walk-forward validation (expanding + rolling; embargo; runner) | done |
 | 5e | Reporting / tearsheet (Markdown + PNG plots + CSV exports) | done |
-| 5f+ | Purged k-fold validation (deferred) | pending |
+| 6 | Live data backfill: CIK resolver (SEC company-tickers + override file), EDGAR mass ingest, universe-rule fixes (ADV uses ``adjusted_close * volume`` with sentinel filter), mcap panel | done |
+| 7 | Factor signal library: Momentum 12-1, Low-Vol 252 (sign-flipped) | done |
+| 8 | Multi-factor combined backtest (50/50 capital reset on monthly rebal, sleeve-transfer cost) | done |
+| 9 | Decision document: realistic costs + large-cap check — no statistically significant alpha; single-factor work closed | done |
 
 Vendor strategy and the rationale for self-recomputed adjusted close
 live in [docs/data-sources.md](docs/data-sources.md).
+
+## Research findings
+
+A clean negative result, recorded here so future me does not re-run
+the same study expecting a different answer. The full decision
+document with all numbers and CIs is at
+[results/step_2_realistic_costs_decision.md](results/step_2_realistic_costs_decision.md).
+
+### Setup
+
+* **Window:** 2014-01-01 → 2024-12-31, monthly rebalance, $100k
+  initial capital. The window starts at 2014 because EDGAR XBRL
+  coverage was still phasing in for many issuers in 2010-2013 — the
+  earlier years run on a 100-200 name universe rather than the
+  full top-1000 (documented in
+  [results/delta_top1000_vs_full_universe.md](results/delta_top1000_vs_full_universe.md)).
+* **Universe:** top-1000 by market cap, $1B mcap floor, $5M ADV60
+  floor, $5 price floor, listing-days ≥ 252, common stock on NYSE
+  / NASDAQ / AMEX, 10% Russell-style buffer band. Market cap from
+  EDGAR ``shares_outstanding * raw close at t-1``. Also separately
+  tested on the top-200 segment.
+* **Cost models:** two — flat 10 bps round-trip, and tiered
+  6 / 10 / 20 / 30 bps for the >$50B / $10B-$50B / $2B-$10B /
+  $1B-$2B mcap buckets. Both include the engine's commission and
+  short-borrow components.
+* **Benchmarks:** SPY (buy-and-hold), MTUM (iShares Momentum ETF),
+  USMV (iShares Min-Vol ETF), all priced from EODHD parquet.
+
+### Strategies tested
+
+| Strategy | Construction |
+| --- | --- |
+| Momentum 12-1 LO | Top-decile by 12-1 return (skip-month). Equal weight. |
+| Momentum 12-1 LS | Top-decile long, bottom-decile short, 200% gross / 0% net. |
+| Low-Vol 252 LO | Top-decile by ``-stdev(252-day daily returns)``. Equal weight. |
+| Low-Vol 252 LS | Top-decile long, bottom-decile short. |
+| Combined 50/50 | Two LO sleeves with monthly 50/50 capital reset and sleeve-transfer cost. |
+| Momentum LO top-200 | Same as momentum LO but restricted to the top-200 by mcap, to test whether a flat-cost assumption was masking a large-cap edge. |
+
+### Result
+
+| Variant (tiered costs) | Sharpe | Annualised | Alpha t-stat vs SPY | Ann. alpha 95% CI |
+| --- | ---: | ---: | ---: | --- |
+| Momentum LO top-1000 | 0.52 | +13.93% | **-0.13** | [-9.89%, +8.63%] |
+| Momentum LO top-200  | 0.52 | +13.84% | **-0.03** | [-9.01%, +8.72%] |
+| Low-Vol LO top-1000  | 0.55 | +10.42% | **-0.20** | [-5.88%, +4.81%] |
+| Combined 50/50       | 0.55 | +12.20% | **-0.33** | [-6.49%, +4.62%] |
+| **SPY (buy-hold)**   | **0.66** | +13.16% | — | — |
+| MTUM (buy-hold)      | 0.61 | +13.39% | — | — |
+| USMV (buy-hold)      | 0.62 | +10.89% | — | — |
+
+Every in-house variant produces an alpha t-stat with absolute value
+**below 0.35** — an order of magnitude under the conventional |t| > 2
+bar for "alpha distinguishable from zero on this sample". Every 95%
+CI on annualised alpha includes zero. SPY's Sharpe (0.66) beats every
+in-house variant. MTUM and USMV at ~0.61-0.62 Sharpe also beat every
+tiered-cost in-house variant.
+
+The honest summary:
+
+> **At retail cost levels, in-house single-factor construction does
+> not beat factor ETFs over 2014-2024.** Momentum and low-vol
+> single-factor work is closed; the platform stays, but the search
+> over signal definitions / blends inside this scope was not
+> motivated.
+
+### What this study deliberately did **not** cover
+
+* No walk-forward / out-of-sample — there is no point doing OOS on a
+  near-zero in-sample point estimate.
+* No search across formation / holding period variations — motivated
+  parameter search at this point.
+* No multi-factor blends beyond two — same reason.
+* No tax modelling — adding it would only sharpen the negative
+  conclusion (top-decile rebalances realise short-term gains).
 
 ## Tech stack
 
@@ -93,23 +180,76 @@ uv run ruff format                     # format
 uv run mypy                            # types (strict)
 ```
 
-### Ingest fundamentals from SEC EDGAR
+### Ingest data end-to-end
 
 ```powershell
 # .env: set EDGAR_USER_AGENT to a real "Org Name contact@example.com" string
 # (SEC requires identifying contact info on every request).
 
-# Default run: ingest the curated 8-issuer sample roster.
-uv run python -m scripts.ingest_edgar
+# 1. EODHD: load the survivorship-free US universe (NYSE / NASDAQ / AMEX,
+#    common + preferred, active + delisted).
+uv run python -m scripts.ingest_eodhd --mode universe
 
-# Refresh a specific CIK, bypassing the on-disk JSON cache.
-uv run python -m scripts.ingest_edgar --cik 320193 --refresh
+# 2. EODHD: per-ticker daily prices, splits and dividends. The script
+#    iterates the active universe and ingests one ticker at a time.
+uv run python -m scripts.ingest_eodhd --mode prices
+
+# 3. CIK resolver: link EODHD securities to SEC CIKs by matching against
+#    SEC's company_tickers_exchange.json and an override CSV.
+#    Default is dry-run; --apply commits UPDATEs to securities.cik.
+uv run python -m scripts.resolve_ciks
+uv run python -m scripts.resolve_ciks --apply
+
+# 4. Select EDGAR backfill scope (median ADV60 >= $10M over 2020-2024),
+#    write data/edgar_backfill_scope.csv, preview top-50 + bottom-50.
+uv run python -m scripts.select_backfill_scope
+
+# 5. EDGAR: ingest fundamentals for every CIK in the scope CSV.
+uv run python -m scripts.ingest_edgar \
+    --cik-file data/edgar_backfill_scope.csv --commit-per-cik
+
+# 6. (Optional) Seed and price benchmark ETFs used by the combined report.
+uv run python -m scripts.seed_spy
+uv run python -m scripts.seed_factor_etfs
+uv run python -m scripts.ingest_eodhd --mode prices --ticker SPY  --primary-exchange ARCA
+uv run python -m scripts.ingest_eodhd --mode prices --ticker MTUM --primary-exchange BATS
+uv run python -m scripts.ingest_eodhd --mode prices --ticker USMV --primary-exchange BATS
 ```
 
 Cached EDGAR JSON lands under `data/raw/edgar/{submissions,companyfacts}/`
-(gitignored). Re-running the parser/loader on the cache costs zero SEC
-requests; only `--refresh` re-hits the API. See
-[docs/schema.md](docs/schema.md) for the bitemporal-query rationale and
+(gitignored); SEC's ticker-exchange snapshot lands under `data/raw/sec/`.
+Re-running the parser/loader on the cache costs zero SEC requests; only
+`--refresh` re-hits the API.
+
+### Run a factor validation
+
+```powershell
+# Momentum + low-vol on top-1000 by mcap, default 2014-2024 window,
+# flat 10 bps cost model.
+uv run python -m scripts.validate_factor --factor momentum
+uv run python -m scripts.validate_factor --factor low_vol
+
+# Same, but with the mcap-tiered cost model (6 / 10 / 20 / 30 bps).
+# Output dirs auto-suffix with _tiered so the flat baseline is preserved.
+uv run python -m scripts.validate_factor --factor momentum --cost-model tiered
+
+# Top-200 large-cap-only check.
+uv run python -m scripts.validate_factor \
+    --factor momentum --cost-model tiered --max-universe-size 200
+
+# Combined 50/50 momentum + low-vol portfolio with monthly capital reset.
+uv run python -m scripts.validate_combined
+uv run python -m scripts.validate_combined --cost-model tiered
+```
+
+Each run writes a Markdown report, three PNGs, and a CSV of universe
+sizes per rebalance. The cross-variant summary (`<factor>_strategy_summary.md`)
+sits next to the per-variant report dirs.
+
+See [docs/schema.md](docs/schema.md) for the bitemporal-query rationale,
+[docs/data-sources.md](docs/data-sources.md) for the vendor-convention
+notes (including the EODHD ``close`` / ``adjusted_close`` / ``volume``
+alignment subtlety that drives the universe-rule ADV formula), and
 [src/equity_research/data/ingestion/edgar/](src/equity_research/data/ingestion/edgar/)
 for module-level docstrings on each ingestion stage.
 
@@ -117,33 +257,43 @@ for module-level docstrings on each ingestion stage.
 
 ```
 equity-research/
-├── pyproject.toml          # dependencies, ruff, mypy, pytest config
-├── docker-compose.yml      # local Postgres 16
-├── alembic.ini             # migration config
-├── alembic/
-│   ├── env.py              # uses Settings.database_url unless overridden
-│   └── versions/           # migration scripts
-├── .pre-commit-config.yaml # ruff, mypy, hygiene hooks
-├── .env.example            # template for local secrets
+├── pyproject.toml                  # dependencies, ruff, mypy, pytest config
+├── docker-compose.yml              # local Postgres 16
+├── alembic.ini                     # migration config
+├── alembic/versions/               # migration scripts
+├── .pre-commit-config.yaml         # ruff, mypy, hygiene hooks
+├── .env.example                    # template for local secrets
 ├── docs/
-│   └── schema.md           # bitemporal data model rationale
+│   ├── schema.md                   # bitemporal data model rationale
+│   └── data-sources.md             # EODHD + EDGAR conventions, ADV formula
+├── data/
+│   └── cik_overrides.csv           # operator-maintained CIK exceptions
 ├── scripts/
-│   └── ingest_edgar.py     # SEC EDGAR ingestion CLI
+│   ├── ingest_eodhd.py             # EODHD universe + prices + CAs
+│   ├── ingest_edgar.py             # SEC EDGAR fundamentals (per CIK or CSV)
+│   ├── resolve_ciks.py             # SEC ticker file -> securities.cik
+│   ├── select_backfill_scope.py    # pick CIKs to backfill by liquidity
+│   ├── seed_spy.py                 # SPY benchmark security row
+│   ├── seed_factor_etfs.py         # MTUM + USMV benchmark rows
+│   ├── validate_factor.py          # per-factor LO + LS validation
+│   └── validate_combined.py        # 50/50 momentum + low-vol portfolio
 ├── src/equity_research/
-│   ├── config.py           # pydantic-settings, .env, defaults
-│   ├── logging.py          # structlog JSON
+│   ├── config.py                   # pydantic-settings, .env, defaults
+│   ├── logging.py                  # structlog JSON
 │   ├── data/
 │   │   ├── ingestion/
-│   │   │   └── edgar/      # SEC EDGAR fundamentals ingestion (step 3)
-│   │   ├── storage/        # DB models, engine/session helpers
-│   │   ├── validation/     # data quality checks
-│   │   └── access/         # point-in-time query API
-│   ├── universe/           # Russell 1000/2000/3000 construction
-│   ├── backtester/
-│   ├── strategies/
-│   ├── validation/         # walk-forward, purged k-fold, Deflated Sharpe
-│   └── reporting/
-└── tests/                  # mirrors src/
+│   │   │   ├── edgar/              # SEC EDGAR loader + CIK resolver
+│   │   │   └── eodhd/              # EODHD universe / prices / CA loaders
+│   │   ├── factors/                # mcap panel, French UMD fetcher
+│   │   └── storage/                # DB models, session helpers
+│   ├── universe/                   # builder + PIT data access readers
+│   ├── signals/                    # Momentum 12-1, Low-Vol 252
+│   ├── portfolio/                  # LongOnlyDecile, LongShortDecile
+│   ├── backtester/                 # engine, costs (flat + mcap-tiered), returns, results
+│   └── validation/                 # walk-forward, embargo, runner
+├── results/                        # committed validation reports + decision doc
+│   └── step_2_realistic_costs_decision.md   # closes single-factor work
+└── tests/                          # mirrors src/, 235 passing
 ```
 
 ## Conventions
