@@ -39,7 +39,7 @@ from typing import Protocol
 import pandas as pd
 import polars as pl
 
-from equity_research.backtester.costs import TransactionCostModel
+from equity_research.backtester.costs import CostModelProtocol
 from equity_research.backtester.rates import (
     RiskFreeRateProvider,
     daily_excess_returns,
@@ -82,7 +82,7 @@ class EngineDependencies:
 
     universe_builder: UniverseBuilder
     portfolio: PortfolioConstructor
-    cost_model: TransactionCostModel
+    cost_model: CostModelProtocol
     rate_provider: RiskFreeRateProvider
     prices_storage: PricesReader
     signal_fn: SignalFn
@@ -133,6 +133,7 @@ class BacktestEngine:
                 portfolio_value=portfolio_value,
                 period_days=period_days,
                 prices=prices_at_rebal,
+                as_of=rebal_date,
             )
             portfolio_value = max(0.0, portfolio_value - costs["total"])
             costs_per_rebalance[rebal_date] = costs

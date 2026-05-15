@@ -27,7 +27,11 @@ partial-fill modelling, volume-tier commission discounts, FX costs.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Protocol
 
 import pandas as pd
 
@@ -77,12 +81,18 @@ class TransactionCostModel:
         portfolio_value: float,
         period_days: int,
         prices: pd.Series,
+        as_of: date | None = None,  # noqa: ARG002 — kept for protocol parity
     ) -> dict[str, float]:
         """Return ``{spread_impact, commission, borrow, total}`` in USD.
 
         ``old_weights`` and ``new_weights`` are indexed by
         ``security_id``; missing entries on either side are treated as
         zero (positions entering or leaving the portfolio).
+
+        ``as_of`` is accepted but ignored: the flat-bps spread does
+        not depend on date or per-security mcap. The parameter is in
+        the signature so :class:`MCapTieredCostModel` can drop in via
+        the :class:`CostModelProtocol`.
         """
         all_ids = old_weights.index.union(new_weights.index)
         old = old_weights.reindex(all_ids, fill_value=0.0)
@@ -149,4 +159,247 @@ class TransactionCostModel:
         return total
 
 
-__all__ = ["TransactionCostConfig", "TransactionCostModel"]
+class CostModelProtocol(Protocol):
+    """Minimal contract the engine uses to compute period costs.
+
+    Both :class:`TransactionCostModel` (flat bps) and
+    :class:`MCapTieredCostModel` (variable bps by issuer size)
+    satisfy it. The engine doesn't care which one it gets.
+    """
+
+    def compute_period_costs(
+        self,
+        *,
+        old_weights: pd.Series,
+        new_weights: pd.Series,
+        portfolio_value: float,
+        period_days: int,
+        prices: pd.Series,
+        as_of: date | None = ...,
+    ) -> dict[str, float]: ...
+
+
+# ----- mcap-tiered cost model --------------------------------------------
+
+
+# A mcap lookup callable: given ``as_of`` and a list of security_ids,
+# return ``{security_id: mcap_usd}`` for every id that has a known
+# mcap. Missing ids fall back to the largest-tier rate (see the model
+# docstring for the rationale).
+MCapLookup = Callable[[date, Sequence[int]], dict[int, float]]
+
+
+@dataclass(frozen=True, slots=True)
+class MCapBpsTier:
+    """One row of the mcap-tier table.
+
+    ``min_mcap_usd`` is the lower bound (inclusive); the highest tier
+    has no upper bound, the lowest tier is the catch-all (any name
+    below the next tier's bound — or with unknown mcap — pays this
+    rate).
+    """
+
+    min_mcap_usd: float
+    bps_round_trip: float
+
+
+def _default_mcap_tiers() -> tuple[MCapBpsTier, ...]:
+    """Conservative-retail-broker tier table per user spec 2026-05-14.
+
+    Higher mcap = lower spread. Half-spread numbers from the spec
+    are doubled here because the engine's spread cost is a
+    **round-trip** number (one-sided turnover times the round-trip
+    rate).
+    """
+    return (
+        MCapBpsTier(min_mcap_usd=50_000_000_000.0, bps_round_trip=6.0),   # > $50B
+        MCapBpsTier(min_mcap_usd=10_000_000_000.0, bps_round_trip=10.0),  # $10B-$50B
+        MCapBpsTier(min_mcap_usd=2_000_000_000.0, bps_round_trip=20.0),   # $2B-$10B
+        MCapBpsTier(min_mcap_usd=0.0, bps_round_trip=30.0),               # below $2B
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class MCapTieredCostConfig:
+    """Knobs for :class:`MCapTieredCostModel`.
+
+    ``tiers`` must be sorted by ``min_mcap_usd`` descending — the
+    constructor of the cost model checks this. ``fallback_bps`` is the
+    rate applied to securities with no mcap data (mcap panel missed
+    them) and is intentionally pessimistic so the cost model errs
+    toward over-stating drag on data gaps.
+    """
+
+    tiers: tuple[MCapBpsTier, ...] = field(default_factory=_default_mcap_tiers)
+    short_borrow_bps_annual: float = 50.0
+    commission_per_share: float = 0.0035
+    commission_minimum: float = 0.35
+    commission_maximum_pct: float = 1.0
+    fallback_bps_round_trip: float = 30.0
+
+
+class MCapTieredCostModel:
+    """Variable-bps spread by issuer market cap.
+
+    The spread component is the sum across traded positions of
+    ``|delta_weight| * portfolio_value * bps_for(security_id) / 10_000``
+    where ``bps_for`` consults the mcap lookup and assigns the bps
+    rate of the tier the security falls into on the rebalance date.
+
+    Commission and borrow components are identical to
+    :class:`TransactionCostModel` — they don't depend on mcap.
+
+    Why tier on mcap rather than ADV: real-world spread is closer to
+    a function of ADV and average trade size, but ADV is what we
+    already filter on in the universe (>= $5M) and mcap is what an
+    investor sizes positions by. Tier'ing on mcap is the standard
+    academic approach (Frazzini, Israel, Moskowitz 2018) and gives
+    a cleanly comparable number when discussing factor capacity by
+    market segment.
+    """
+
+    def __init__(
+        self,
+        config: MCapTieredCostConfig | None = None,
+        *,
+        mcap_lookup: MCapLookup,
+    ) -> None:
+        cfg = config or MCapTieredCostConfig()
+        # Validate tier order: descending by mcap threshold so the
+        # lookup short-circuits on the first matching tier.
+        sorted_tiers = sorted(cfg.tiers, key=lambda t: t.min_mcap_usd, reverse=True)
+        if list(sorted_tiers) != list(cfg.tiers):
+            raise ValueError(
+                "MCapTieredCostConfig.tiers must be sorted by "
+                "min_mcap_usd DESC; got "
+                f"{[t.min_mcap_usd for t in cfg.tiers]!r}"
+            )
+        self._cfg = cfg
+        self._mcap_lookup = mcap_lookup
+
+    @property
+    def config(self) -> MCapTieredCostConfig:
+        return self._cfg
+
+    def compute_period_costs(
+        self,
+        *,
+        old_weights: pd.Series,
+        new_weights: pd.Series,
+        portfolio_value: float,
+        period_days: int,
+        prices: pd.Series,
+        as_of: date | None = None,
+    ) -> dict[str, float]:
+        if as_of is None:
+            raise ValueError(
+                "MCapTieredCostModel.compute_period_costs requires as_of"
+            )
+        all_ids = old_weights.index.union(new_weights.index)
+        old = old_weights.reindex(all_ids, fill_value=0.0)
+        new = new_weights.reindex(all_ids, fill_value=0.0)
+        changes = (new - old).astype("float64")
+
+        mcap_by_id = self._mcap_lookup(as_of, [int(sid) for sid in changes.index])
+        spread = self._spread_impact(
+            changes, portfolio_value=portfolio_value, mcap_by_id=mcap_by_id
+        )
+        commission = self._commission(
+            changes, portfolio_value=portfolio_value, prices=prices
+        )
+        borrow = self._borrow(
+            new, portfolio_value=portfolio_value, period_days=period_days
+        )
+        total = spread + commission + borrow
+        return {
+            "spread_impact": spread,
+            "commission": commission,
+            "borrow": borrow,
+            "total": total,
+        }
+
+    # ----- internals -----
+
+    def _bps_for(self, mcap: float | None) -> float:
+        """Return the round-trip bps for a security with the given mcap.
+
+        Falls back to ``fallback_bps_round_trip`` when ``mcap`` is
+        ``None`` — i.e., when the mcap panel didn't have a value for
+        that security on the rebalance date (most often because EDGAR
+        shares_outstanding hadn't been filed yet).
+        """
+        if mcap is None or math.isnan(mcap) or mcap <= 0.0:
+            return self._cfg.fallback_bps_round_trip
+        for tier in self._cfg.tiers:
+            if mcap >= tier.min_mcap_usd:
+                return tier.bps_round_trip
+        return self._cfg.fallback_bps_round_trip
+
+    def _spread_impact(
+        self,
+        changes: pd.Series,
+        *,
+        portfolio_value: float,
+        mcap_by_id: dict[int, float],
+    ) -> float:
+        total = 0.0
+        for sid, change in changes.items():
+            change_f = float(change)
+            if change_f == 0.0:
+                continue
+            mcap = mcap_by_id.get(int(sid))
+            bps = self._bps_for(mcap)
+            rate = bps / _BPS_PER_UNIT
+            total += abs(change_f) * portfolio_value * rate
+        return total
+
+    def _borrow(
+        self,
+        new_weights: pd.Series,
+        *,
+        portfolio_value: float,
+        period_days: int,
+    ) -> float:
+        short_only = new_weights[new_weights < 0]
+        short_notional = float(short_only.abs().sum()) * portfolio_value
+        annual_rate = self._cfg.short_borrow_bps_annual / _BPS_PER_UNIT
+        return short_notional * annual_rate * (period_days / _TRADING_DAYS_PER_YEAR)
+
+    def _commission(
+        self,
+        changes: pd.Series,
+        *,
+        portfolio_value: float,
+        prices: pd.Series,
+    ) -> float:
+        total = 0.0
+        for sid, change in changes.items():
+            change_f = float(change)
+            if change_f == 0.0:
+                continue
+            price = prices.get(sid)
+            if price is None or pd.isna(price) or price <= 0.0:
+                _log.warning(
+                    "costs.missing_price",
+                    security_id=int(sid) if hasattr(sid, "__int__") else sid,
+                )
+                continue
+            trade_value = abs(change_f) * portfolio_value
+            shares = trade_value / float(price)
+            raw = shares * self._cfg.commission_per_share
+            commission = max(raw, self._cfg.commission_minimum)
+            cap = trade_value * self._cfg.commission_maximum_pct / _PCT_PER_UNIT
+            commission = min(commission, cap)
+            total += commission
+        return total
+
+
+__all__ = [
+    "CostModelProtocol",
+    "MCapBpsTier",
+    "MCapLookup",
+    "MCapTieredCostConfig",
+    "MCapTieredCostModel",
+    "TransactionCostConfig",
+    "TransactionCostModel",
+]
