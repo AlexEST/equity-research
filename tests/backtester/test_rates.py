@@ -19,6 +19,7 @@ from equity_research.backtester.rates import (
     TRADING_DAYS_PER_YEAR,
     FlatRateProvider,
     FredRateProvider,
+    MonthlyRateProvider,
     RiskFreeRateProvider,
     daily_excess_returns,
     to_daily_rate,
@@ -166,3 +167,43 @@ def test_fred_provider_implements_protocol() -> None:
     p = cast(RiskFreeRateProvider, provider)
     rates = p.get_rates(date(2024, 1, 1), date(2024, 1, 3))
     assert len(rates) == 3
+
+
+# ----- MonthlyRateProvider ----------------------------------------------
+
+_MONTHLY_RF = pd.Series(
+    [0.0047, 0.0042, 0.0043],
+    index=pd.DatetimeIndex(["2024-01-31", "2024-02-29", "2024-03-31"], name="date"),
+    name="rf",
+)
+
+
+def test_monthly_provider_gives_each_day_its_month_annualised() -> None:
+    """Every calendar day carries its own month's return x 12, so the
+    engine's per-trading-day split (annual / 252) adds back up to about
+    that month's return."""
+    provider: RiskFreeRateProvider = MonthlyRateProvider(_MONTHLY_RF)
+
+    rates = provider.get_rates(date(2024, 1, 30), date(2024, 2, 2))
+
+    assert list(rates.index) == list(pd.date_range("2024-01-30", "2024-02-02"))
+    assert rates.tolist() == pytest.approx([0.0564, 0.0564, 0.0504, 0.0504])
+
+
+def test_monthly_provider_refuses_a_window_with_a_missing_month() -> None:
+    with pytest.raises(ValueError, match="2024-04"):
+        MonthlyRateProvider(_MONTHLY_RF).get_rates(date(2024, 3, 15), date(2024, 4, 2))
+
+
+def test_monthly_provider_aligns_returns_to_month_end_dates() -> None:
+    month_ends = pd.DatetimeIndex(["2024-02-29", "2024-03-31"])
+
+    monthly = MonthlyRateProvider(_MONTHLY_RF).monthly_on(month_ends)
+
+    assert list(monthly.index) == list(month_ends)
+    assert monthly.tolist() == pytest.approx([0.0042, 0.0043])
+
+
+def test_monthly_provider_refuses_month_ends_it_has_no_rate_for() -> None:
+    with pytest.raises(ValueError, match="2023-12"):
+        MonthlyRateProvider(_MONTHLY_RF).monthly_on(pd.DatetimeIndex(["2023-12-31", "2024-01-31"]))
