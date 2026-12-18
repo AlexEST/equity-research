@@ -20,7 +20,7 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from equity_research.backtester.costs import TransactionCostModel
+from equity_research.backtester.costs import TransactionCostConfig, TransactionCostModel
 from equity_research.backtester.engine import BacktestEngine, EngineDependencies
 from equity_research.backtester.rates import FlatRateProvider
 from equity_research.backtester.scheduling import BacktestConfig
@@ -184,6 +184,63 @@ def test_engine_runs_end_to_end_on_synthetic_data(tmp_path: Path) -> None:
         assert isinstance(value, float)
     # Linear-growth synthetic prices => positive total return.
     assert results.total_return > 0.0
+
+
+def test_frictionless_single_stock_book_matches_buy_and_hold(tmp_path: Path) -> None:
+    """Holding one stock at 100% and re-setting it to 100% every month
+    is buy-and-hold. With zero frictions every daily return of the
+    book must equal the stock's — rebalance days included, each
+    counted once — and the curve must end at the stock's price ratio."""
+    storage = PricesStorage(tmp_path / "parquet")
+    business_days = pd.bdate_range("2024-01-01", "2024-06-28")
+    # Uneven daily moves so a mis-booked rebalance day cannot cancel out.
+    daily_moves = [0.01 if i % 3 == 0 else -0.004 for i in range(len(business_days))]
+    path = (100.0 * (1.0 + pd.Series(daily_moves)).cumprod()).tolist()
+    bars = [(d.date(), p) for d, p in zip(business_days, path, strict=True)]
+    _seed_history(storage, security_id=1, ticker="S1", bars=bars)
+    candidate = UniverseCandidate(
+        security_id=1,
+        asset_type="common_stock",
+        delisting_date=None,
+        listing_first_bar=date(2010, 1, 1),
+        close_t_minus_1=100.0,
+        shares_outstanding=50_000_000.0,
+        adv_60d=10_000_000.0,
+    )
+    deps = EngineDependencies(
+        universe_builder=UniverseBuilder(
+            config=UniverseConfig(max_universe_size=None),
+            data=_FakeUniverseDataAccess([candidate]),
+        ),
+        portfolio=_EqualWeightAll(),
+        cost_model=TransactionCostModel(
+            TransactionCostConfig(
+                cost_bps_round_trip=0.0,
+                short_borrow_bps_annual=0.0,
+                commission_per_share=0.0,
+                commission_minimum=0.0,
+            )
+        ),
+        rate_provider=FlatRateProvider(annual_rate=0.0),
+        prices_storage=storage,
+        signal_fn=lambda _d, universe: pd.Series({sid: 1.0 for sid in universe}),
+    )
+    engine = BacktestEngine(config=BacktestConfig(rebalance_frequency="monthly"), deps=deps)
+
+    results = engine.run(start=date(2024, 1, 1), end=date(2024, 6, 28), initial_capital=1e6)
+
+    price = pd.Series({pd.Timestamp(d): p for d, p in bars})
+    held = results.daily_total_returns.index
+    stock_daily = price.pct_change().reindex(held).iloc[1:]
+    buy_and_hold = price[held[-1]] / price[held[0]] - 1.0
+    assert len(results.costs_per_rebalance) >= 5
+    assert results.daily_total_returns.iloc[1:].to_numpy() == pytest.approx(
+        stock_daily.to_numpy(), abs=1e-12
+    )
+    assert results.total_return == pytest.approx(buy_and_hold, rel=1e-9)
+    assert results.daily_portfolio_value.iloc[-1] / 1e6 - 1.0 == pytest.approx(
+        buy_and_hold, rel=1e-9
+    )
 
 
 def test_drifted_weights_drive_cost_on_unchanged_targets(tmp_path: Path) -> None:

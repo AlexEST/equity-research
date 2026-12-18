@@ -297,11 +297,12 @@ class BacktestEngine:
         """Build the equity curve from gross daily returns, applying
         the cost mark on each rebalance date.
 
-        ``cost_marks[d]`` is the portfolio value *after* the costs of
-        the rebalance on ``d`` were deducted from the running equity
-        value coming into that day. We rebase the equity curve to
-        that mark on each rebalance date so the cumulative effect of
-        costs is visible in the line.
+        ``cost_marks[d]`` is the portfolio value at the close of ``d``
+        — the holding period that ends on ``d`` already compounded
+        ``d``'s return into it — after the costs of the rebalance on
+        ``d`` were deducted. We rebase the equity curve to that mark on
+        each rebalance date so the cumulative effect of costs is
+        visible in the line.
         """
         if returns.empty:
             return pd.Series(dtype="float64", name="portfolio_value")
@@ -310,12 +311,13 @@ class BacktestEngine:
         values: list[float] = []
         for ts, ret in returns.items():
             ts_date = ts.date() if hasattr(ts, "date") else ts
-            # Apply the cost mark on every rebalance date — including
-            # the very first day. Skipping the first rebalance loses
-            # its opening cost from the equity curve entirely.
+            running = running * (1.0 + float(ret))
+            # The mark already contains this day's return, so it
+            # replaces the compounded value rather than being
+            # compounded again. Applies on the very first day too, so
+            # the opening cost is not lost from the curve.
             if ts_date in cost_marks:
                 running = cost_marks[ts_date]
-            running = running * (1.0 + float(ret))
             values.append(running)
         return pd.Series(values, index=returns.index, name="portfolio_value", dtype="float64")
 
