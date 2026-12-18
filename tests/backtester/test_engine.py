@@ -340,3 +340,89 @@ def test_engine_returns_empty_results_for_empty_window(tmp_path: Path) -> None:
     )
     assert results.daily_portfolio_value.empty
     assert results.total_return == 0.0
+
+
+class _FixedWeights(PortfolioConstructor):
+    """Test-only constructor that returns the same book every rebalance."""
+
+    def __init__(self, weights: dict[int, float]) -> None:
+        self._weights = pd.Series(weights, dtype="float64")
+
+    @property
+    def gross_exposure(self) -> float:
+        return float(self._weights.abs().sum())
+
+    @property
+    def net_exposure(self) -> float:
+        return float(self._weights.sum())
+
+    def construct(self, signal: pd.Series) -> pd.Series:  # noqa: ARG002
+        return self._weights.copy()
+
+
+_RF_ANNUAL = 0.04
+
+
+@pytest.mark.parametrize(
+    ("book", "expected_daily_return"),
+    [
+        # Dollar-neutral: the capital sits as collateral and earns RF.
+        ({1: 0.5, 2: -0.5}, _RF_ANNUAL / 252.0),
+        # Fully invested: no idle cash, flat prices -> nothing earned.
+        ({1: 0.5, 2: 0.5}, 0.0),
+    ],
+)
+def test_uninvested_capital_earns_the_risk_free_rate(
+    tmp_path: Path, book: dict[int, float], expected_daily_return: float
+) -> None:
+    """With flat prices and zero frictions, a book earns exactly the
+    risk-free rate on the capital it does not hold in stocks. A
+    dollar-neutral long-short therefore has ~zero excess return
+    instead of losing RF every day."""
+    storage = PricesStorage(tmp_path / "parquet")
+    business_days = pd.bdate_range("2024-01-01", "2024-06-28")
+    for sid in (1, 2):
+        _seed_history(
+            storage,
+            security_id=sid,
+            ticker=f"S{sid}",
+            bars=[(d.date(), 100.0) for d in business_days],
+        )
+    candidates = [
+        UniverseCandidate(
+            security_id=sid,
+            asset_type="common_stock",
+            delisting_date=None,
+            listing_first_bar=date(2010, 1, 1),
+            close_t_minus_1=100.0,
+            shares_outstanding=50_000_000.0,
+            adv_60d=10_000_000.0,
+        )
+        for sid in (1, 2)
+    ]
+    frictionless = TransactionCostModel(
+        TransactionCostConfig(
+            cost_bps_round_trip=0.0,
+            short_borrow_bps_annual=0.0,
+            commission_per_share=0.0,
+            commission_minimum=0.0,
+        )
+    )
+    deps = EngineDependencies(
+        universe_builder=UniverseBuilder(
+            config=UniverseConfig(max_universe_size=None),
+            data=_FakeUniverseDataAccess(candidates),
+        ),
+        portfolio=_FixedWeights(book),
+        cost_model=frictionless,
+        rate_provider=FlatRateProvider(annual_rate=_RF_ANNUAL),
+        prices_storage=storage,
+        signal_fn=lambda _d, universe: pd.Series({sid: 1.0 for sid in universe}),
+    )
+    engine = BacktestEngine(config=BacktestConfig(rebalance_frequency="monthly"), deps=deps)
+
+    results = engine.run(start=date(2024, 1, 1), end=date(2024, 6, 28), initial_capital=1e6)
+
+    held_days = results.daily_total_returns.iloc[1:]
+    assert len(held_days) > 50
+    assert held_days.to_numpy() == pytest.approx(expected_daily_return, abs=1e-12)

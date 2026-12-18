@@ -147,19 +147,23 @@ def to_daily_rate(annual_rate: float) -> float:
     return annual_rate / TRADING_DAYS_PER_YEAR
 
 
+def daily_rates(rf_annual: pd.Series, index: pd.Index) -> pd.Series:
+    """Per-trading-day risk-free rate on ``index``.
+
+    ``rf_annual`` is the annual-rate Series produced by a provider;
+    we forward-fill onto ``index`` so a calendar-day index matches a
+    trading-day index without gaps, then convert each annual rate to
+    a per-trading-day rate.
+    """
+    return (rf_annual.reindex(index, method="ffill") / TRADING_DAYS_PER_YEAR).rename("rf_daily")
+
+
 def daily_excess_returns(
     returns: pd.Series,
     rf_annual: pd.Series,
 ) -> pd.Series:
-    """Subtract the daily-aligned risk-free overlay from ``returns``.
-
-    ``rf_annual`` is the annual-rate Series produced by a provider;
-    we forward-fill onto ``returns.index`` so a calendar-day index
-    matches a trading-day index without gaps, then convert each
-    annual rate to a per-trading-day rate before subtracting.
-    """
-    rf_aligned = rf_annual.reindex(returns.index, method="ffill") / TRADING_DAYS_PER_YEAR
-    return (returns - rf_aligned).rename("excess_return")
+    """Subtract the daily-aligned risk-free overlay from ``returns``."""
+    return (returns - daily_rates(rf_annual, returns.index)).rename("excess_return")
 
 
 __all__ = [
@@ -169,5 +173,6 @@ __all__ = [
     "FredRateProvider",
     "RiskFreeRateProvider",
     "daily_excess_returns",
+    "daily_rates",
     "to_daily_rate",
 ]

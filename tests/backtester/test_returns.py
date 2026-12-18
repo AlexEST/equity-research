@@ -256,3 +256,19 @@ def test_stitch_empty_list_returns_empty_series() -> None:
     out = stitch_period_returns([])
     assert out.empty
     assert out.dtype == "float64"
+
+
+def test_cash_rate_must_cover_every_price_date() -> None:
+    """A rate series with holes would silently turn returns into NaN;
+    the boundary refuses it instead."""
+    prices = _prices(
+        {
+            date(2024, 1, 2): {1: 100.0},
+            date(2024, 1, 3): {1: 101.0},
+        }
+    )
+    weights = pd.Series([0.5], index=pd.Index([1], name="security_id"))
+    partial_rate = pd.Series({date(2024, 1, 2): 0.0001})
+
+    with pytest.raises(ValueError, match="cash_rate_daily"):
+        compute_holding_period(weights, prices, cash_rate_daily=partial_rate)

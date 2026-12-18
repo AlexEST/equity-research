@@ -43,6 +43,7 @@ from equity_research.backtester.costs import CostModelProtocol
 from equity_research.backtester.rates import (
     RiskFreeRateProvider,
     daily_excess_returns,
+    daily_rates,
 )
 from equity_research.backtester.results import BacktestResults
 from equity_research.backtester.returns import (
@@ -106,6 +107,7 @@ class BacktestEngine:
         if not rebalance_dates:
             return BacktestResults()
 
+        rf_annual = self._deps.rate_provider.get_rates(start, end)
         portfolio_value = float(initial_capital)
         prev_universe: set[int] | None = None
         prev_weights = pd.Series(dtype="float64")
@@ -147,7 +149,9 @@ class BacktestEngine:
             prices_window = self._prices_window(target_weights.index, rebal_date, period_end)
             if not prices_window.empty:
                 returns_period, weights_period = compute_holding_period(
-                    target_weights, prices_window
+                    target_weights,
+                    prices_window,
+                    cash_rate_daily=daily_rates(rf_annual, prices_window.index),
                 )
                 period_returns.append(returns_period)
                 period_weights_history.append(weights_period)
@@ -209,7 +213,6 @@ class BacktestEngine:
         else:
             daily_net = pd.Series(dtype="float64", name="portfolio_return")
 
-        rf_annual = self._deps.rate_provider.get_rates(start, end)
         excess = (
             daily_excess_returns(daily_net, rf_annual)
             if not daily_net.empty
