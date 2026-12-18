@@ -7,15 +7,18 @@ returns first, then annual returns, separated by blank lines and a
 new header. Values are quoted as **percent** (so ``0.18`` means
 0.18%, not 18%).
 
-This module pulls only the monthly UMD (momentum) series, parses
-the monthly section, converts to decimals, and caches the result as
-a parquet on disk so subsequent runs do not re-download.
+This module pulls two monthly series — UMD (momentum) and RF (the
+1-month T-bill return from the 3-factor file) — parses the monthly
+section, converts to decimals, and caches each as its own parquet on
+disk so subsequent runs do not re-download. Months the library marks
+as missing (``-99.99`` / ``-999``) are dropped, not parsed as returns.
 """
 
 from __future__ import annotations
 
 import io
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -26,10 +29,26 @@ from equity_research.logging import get_logger
 _log = get_logger(__name__)
 
 _DEFAULT_BASE_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp"
-_UMD_ARCHIVE = "F-F_Momentum_Factor_CSV.zip"
 _PERCENT_TO_DECIMAL = 100.0
 _MAX_MONTH = 12
-_MIN_FIELDS_PER_ROW = 2
+_MISSING_VALUE_SENTINELS = frozenset({-99.99, -999.0})
+
+
+@dataclass(frozen=True, slots=True)
+class _MonthlySeries:
+    """Where one monthly series lives in the library and in the cache."""
+
+    archive: str
+    column: str
+    name: str
+
+    @property
+    def cache_file(self) -> str:
+        return f"{self.name}_monthly.parquet"
+
+
+_UMD = _MonthlySeries(archive="F-F_Momentum_Factor_CSV.zip", column="Mom", name="umd")
+_RF = _MonthlySeries(archive="F-F_Research_Data_Factors_CSV.zip", column="RF", name="rf")
 
 
 class FrenchDataFetcher:
@@ -48,12 +67,20 @@ class FrenchDataFetcher:
 
     def fetch_umd_monthly(self, *, force_refresh: bool = False) -> pd.Series:
         """Return monthly UMD returns (decimal), indexed by month-end date."""
-        cache_path = self._cache_dir / "umd_monthly.parquet"
-        if cache_path.exists() and not force_refresh:
-            _log.debug("french.cache_hit", series="UMD", cache=str(cache_path))
-            return pd.read_parquet(cache_path)["umd"]
+        return self._fetch_monthly(_UMD, force_refresh=force_refresh)
 
-        url = f"{self._base_url}/{_UMD_ARCHIVE}"
+    def fetch_rf_monthly(self, *, force_refresh: bool = False) -> pd.Series:
+        """Return the monthly risk-free return (decimal per month, the
+        1-month T-bill), indexed by month-end date."""
+        return self._fetch_monthly(_RF, force_refresh=force_refresh)
+
+    def _fetch_monthly(self, spec: _MonthlySeries, *, force_refresh: bool) -> pd.Series:
+        cache_path = self._cache_dir / spec.cache_file
+        if cache_path.exists() and not force_refresh:
+            _log.debug("french.cache_hit", series=spec.name, cache=str(cache_path))
+            return pd.read_parquet(cache_path)[spec.name]
+
+        url = f"{self._base_url}/{spec.archive}"
         _log.info("french.fetch", url=url)
         with httpx.Client(timeout=httpx.Timeout(60.0), transport=self._transport) as client:
             response = client.get(url)
@@ -61,10 +88,10 @@ class FrenchDataFetcher:
             zip_bytes = response.content
 
         csv_text = self._extract_single_csv(zip_bytes)
-        series = self._parse_monthly_section(csv_text)
+        series = self._parse_monthly_column(csv_text, spec)
 
         self._cache_dir.mkdir(parents=True, exist_ok=True)
-        pd.DataFrame({"umd": series}).to_parquet(cache_path)
+        pd.DataFrame({spec.name: series}).to_parquet(cache_path)
         return series
 
     # ----- internals -----
@@ -79,32 +106,30 @@ class FrenchDataFetcher:
                 return fh.read().decode("utf-8", errors="replace")
 
     @staticmethod
-    def _parse_monthly_section(csv_text: str) -> pd.Series:
-        """Walk lines until we find the monthly data, parse YYYYMM
-        rows until the section ends (blank line or annual header)."""
+    def _parse_monthly_column(csv_text: str, spec: _MonthlySeries) -> pd.Series:
+        """Walk lines until the monthly header that names ``spec.column``,
+        then parse that column from YYYYMM rows until the section ends
+        (blank line or annual header)."""
         rows: list[tuple[pd.Timestamp, float]] = []
-        in_data = False
+        column_idx: int | None = None
+        wanted = spec.column.lower()
         for raw_line in csv_text.splitlines():
             line = raw_line.strip()
             if not line:
-                if in_data:
+                if column_idx is not None:
                     break
                 continue
 
             parts = [p.strip() for p in line.split(",")]
-            if not in_data:
+            if column_idx is None:
                 # The monthly header is a row whose first cell is empty
-                # (date column has no name) and whose second cell is
-                # the column label "Mom".
-                if (
-                    len(parts) >= _MIN_FIELDS_PER_ROW
-                    and parts[0] == ""
-                    and "mom" in parts[1].lower()
-                ):
-                    in_data = True
+                # (the date column has no name) and that names our column.
+                labels = [p.lower() for p in parts]
+                if parts[0] == "" and wanted in labels:
+                    column_idx = labels.index(wanted)
                 continue
 
-            if len(parts) < _MIN_FIELDS_PER_ROW:
+            if len(parts) <= column_idx:
                 break
             try:
                 yyyymm = int(parts[0])
@@ -116,17 +141,19 @@ class FrenchDataFetcher:
                 # Annual section starts with a 4-digit year here.
                 break
             try:
-                value = float(parts[1])
+                value = float(parts[column_idx])
             except ValueError:
                 break
+            if value in _MISSING_VALUE_SENTINELS:
+                continue
             month_end = pd.Timestamp(year=year, month=month, day=1) + pd.offsets.MonthEnd(0)
             rows.append((month_end, value / _PERCENT_TO_DECIMAL))
 
         if not rows:
-            raise ValueError("no monthly UMD rows parsed from French archive")
+            raise ValueError(f"no monthly {spec.column} rows parsed from French archive")
 
         idx = pd.DatetimeIndex([r[0] for r in rows], name="date")
-        return pd.Series([r[1] for r in rows], index=idx, name="umd", dtype="float64")
+        return pd.Series([r[1] for r in rows], index=idx, name=spec.name, dtype="float64")
 
 
 __all__ = ["FrenchDataFetcher"]

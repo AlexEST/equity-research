@@ -38,6 +38,29 @@ Copyright 2025 Kenneth R French
 """
 
 
+# Real fragment of F-F_Research_Data_Factors.csv (2026-10 vintage):
+# preamble, monthly section, blank line, annual section.
+_FF3_FRAGMENT = """This file was created using the 202610 CRSP database.
+The 1-month TBill rate data until 202405 are from Ibbotson Associates.
+The annual TBill return is compounded from the monthly T-bill rates from January to December.
+
+,Mkt-RF,SMB,HML,RF
+202401,   0.74,  -4.91,  -2.43,   0.47
+202402,   5.07,  -0.11,  -3.59,   0.42
+202403,   2.84,  -2.52,   4.14,   0.43
+
+ Annual Factors: January-December
+,Mkt-RF,SMB,HML,RF
+  1927,  29.44,  -3.05,  -3.36,   3.12
+  1928,  35.56,   3.73,  -5.26,   3.56
+
+Copyright 2026 Eugene F. Fama and Kenneth R. French
+"""
+
+_FF3_ROUTE = "/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_CSV.zip"
+_UMD_ROUTE = "/pages/faculty/ken.french/ftp/F-F_Momentum_Factor_CSV.zip"
+
+
 def _make_zip_bytes(csv_text: str, csv_name: str = "F-F_Momentum_Factor.csv") -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -109,3 +132,57 @@ def test_empty_archive_raises(tmp_path: Path) -> None:
         fetcher = FrenchDataFetcher(cache_dir=tmp_path)
         with pytest.raises(ValueError, match="no CSV"):
             fetcher.fetch_umd_monthly()
+
+
+def test_fetch_rf_monthly_reads_the_rf_column_not_the_first(tmp_path: Path) -> None:
+    zip_bytes = _make_zip_bytes(_FF3_FRAGMENT, "F-F_Research_Data_Factors.csv")
+    with respx.mock(base_url="https://mba.tuck.dartmouth.edu") as mock:
+        mock.get(_FF3_ROUTE).mock(return_value=httpx.Response(200, content=zip_bytes))
+        series = FrenchDataFetcher(cache_dir=tmp_path).fetch_rf_monthly()
+
+    expected = pd.Series(
+        [0.0047, 0.0042, 0.0043],
+        index=pd.DatetimeIndex(
+            [pd.Timestamp("2024-01-31"), pd.Timestamp("2024-02-29"), pd.Timestamp("2024-03-31")],
+            name="date",
+        ),
+        name="rf",
+    )
+    pd.testing.assert_series_equal(series, expected)
+
+
+def test_rf_and_umd_do_not_share_a_cache_entry(tmp_path: Path) -> None:
+    """Both series live in the same cache dir; asking for RF after UMD
+    must not hand back the cached UMD numbers."""
+    with respx.mock(base_url="https://mba.tuck.dartmouth.edu") as mock:
+        mock.get(_UMD_ROUTE).mock(
+            return_value=httpx.Response(200, content=_make_zip_bytes(_REAL_LIKE_CSV))
+        )
+        mock.get(_FF3_ROUTE).mock(
+            return_value=httpx.Response(
+                200, content=_make_zip_bytes(_FF3_FRAGMENT, "F-F_Research_Data_Factors.csv")
+            )
+        )
+        fetcher = FrenchDataFetcher(cache_dir=tmp_path)
+        umd = fetcher.fetch_umd_monthly()
+        rf = fetcher.fetch_rf_monthly()
+
+    assert rf.name == "rf"
+    assert rf.iloc[0] == pytest.approx(0.0047)
+    assert umd.iloc[0] == pytest.approx(0.0018)
+
+
+@pytest.mark.parametrize("sentinel", ["-99.99", "-999"])
+def test_missing_value_sentinels_are_dropped_not_parsed(tmp_path: Path, sentinel: str) -> None:
+    """The library marks missing months with -99.99 or -999; read as a
+    number that would be a -99.99% monthly return."""
+    csv_text = _FF3_FRAGMENT.replace(
+        "202402,   5.07,  -0.11,  -3.59,   0.42",
+        f"202402,   5.07,  -0.11,  -3.59,   {sentinel}",
+    )
+    zip_bytes = _make_zip_bytes(csv_text, "F-F_Research_Data_Factors.csv")
+    with respx.mock(base_url="https://mba.tuck.dartmouth.edu") as mock:
+        mock.get(_FF3_ROUTE).mock(return_value=httpx.Response(200, content=zip_bytes))
+        series = FrenchDataFetcher(cache_dir=tmp_path).fetch_rf_monthly()
+
+    assert list(series.index) == [pd.Timestamp("2024-01-31"), pd.Timestamp("2024-03-31")]
