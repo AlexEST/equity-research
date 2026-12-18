@@ -25,14 +25,15 @@ Architectural notes (per user spec 2026-05-09):
 Corporate-action handling **inside** the period:
 
 * Splits / dividends: invisible — already in adjusted_close.
+* Missing bars: a gap between two observed prices is bridged, so the
+  move across the gap lands on the day the security trades again.
 * Delistings: a security that drops out of ``prices`` mid-period
-  contributes 0 to subsequent returns; its weight collapses to zero
-  on the day after the last observed price (conservative "zero
-  recovery" assumption).
-* Mergers (cash / stock): out of scope for 5c-iii-A. The (5c-iii-C)
-  engine wires a CA handler that converts these into either
-  delistings (cash leg) or successor positions (stock leg) before
-  this function sees the prices.
+  contributes 0 to subsequent returns and keeps its weight, i.e. it
+  is carried at its last observed price until the next rebalance
+  (last-price recovery, not zero recovery).
+* Mergers (cash / stock): no corporate-action handler exists in the
+  engine, so a merged-away security looks like a delisting here
+  (carried at its last price, sold at the next rebalance).
 """
 
 from __future__ import annotations
@@ -79,7 +80,10 @@ def compute_holding_period(
     cols = prices.columns
     weights_now = initial_weights.reindex(cols, fill_value=0.0).astype("float64")
 
-    stock_returns = prices.pct_change().fillna(0.0)
+    # Forward-fill so a missing bar between two prices does not swallow
+    # the move across it (pandas >= 3 pct_change no longer pads). After
+    # the last observed price the fill yields a flat price, i.e. 0 return.
+    stock_returns = prices.ffill().pct_change().fillna(0.0)
 
     portfolio_returns: list[float] = []
     weights_history: list[pd.Series] = []

@@ -153,9 +153,8 @@ def test_weight_drift_long_short_does_not_preserve_zero_net() -> None:
 
 def test_delisted_security_drops_from_subsequent_returns() -> None:
     """A column missing on a later date is treated as NaN -> 0 return,
-    weight stays where it was. (The engine's CA handler is what
-    actually liquidates the position; the returns layer just refuses
-    to invent a price.)"""
+    weight stays where it was. (The position is sold at the next
+    rebalance; the returns layer just refuses to invent a price.)"""
     prices = pd.DataFrame(
         {
             1: [100.0, 105.0, 110.0],
@@ -173,6 +172,27 @@ def test_delisted_security_drops_from_subsequent_returns() -> None:
     returns, _ = compute_holding_period(weights, prices)
     # Day 1: r1 = 5%, r2 = NaN -> 0 (filled). Portfolio = 0.5 * 0.05 + 0.5 * 0 = 0.025.
     assert returns.iloc[1] == pytest.approx(0.025)
+
+
+def test_missing_bar_mid_period_keeps_the_move_across_the_gap() -> None:
+    """A held security with no bar on a day the panel has (halt, vendor
+    gap) must still deliver its full price move once it trades again:
+    100 -> (missing) -> 110 is +10% for the period, not 0%."""
+    prices = pd.DataFrame(
+        {
+            1: [100.0, np.nan, 110.0],
+            2: [50.0, 50.0, 50.0],  # keeps the middle date on the panel
+        },
+        index=pd.Index(
+            [date(2024, 1, 2), date(2024, 1, 3), date(2024, 1, 4)],
+            name="date",
+        ),
+    )
+    weights = pd.Series([1.0], index=pd.Index([1], name="security_id"))
+
+    returns, _ = compute_holding_period(weights, prices)
+
+    assert (1.0 + returns).prod() - 1.0 == pytest.approx(0.10)
 
 
 def test_security_outside_initial_weights_does_not_contribute() -> None:
