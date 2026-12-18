@@ -66,10 +66,11 @@ from equity_research.backtester.engine import (
     EngineDependencies,
     SignalFn,
 )
-from equity_research.backtester.rates import FlatRateProvider
+from equity_research.backtester.rates import MonthlyRateProvider, daily_excess_returns
 from equity_research.backtester.results import BacktestResults
 from equity_research.backtester.scheduling import BacktestConfig
 from equity_research.config import get_settings
+from equity_research.data.factors.french import FrenchDataFetcher
 from equity_research.data.factors.mcap_panel import MCapPanel
 from equity_research.data.ingestion.eodhd.storage import (
     PrefetchedPricesStorage,
@@ -86,7 +87,6 @@ from equity_research.universe.rules import UniverseBuilder, UniverseConfig
 
 _log = get_logger(__name__)
 
-_RF_FALLBACK_ANNUAL = 0.025
 _MIN_OBS_FOR_STD = 2
 _TRADING_DAYS_PER_YEAR = 252
 
@@ -134,6 +134,11 @@ def main(argv: list[str] | None = None) -> int:
     cached_storage = PrefetchedPricesStorage(storage)
     _log.info("combined.prices_cached", n_securities=cached_storage.n_cached)
 
+    # Monthly 1-month T-bill from the Ken French library; no fallback.
+    rf = MonthlyRateProvider(
+        FrenchDataFetcher(cache_dir=settings.french_cache_dir).fetch_rf_monthly()
+    )
+
     universe_config = UniverseConfig(
         min_price=5.0,
         min_market_cap=args.min_market_cap,
@@ -169,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
             signal=momentum_signal,
             cached_storage=cached_storage,
             cost_factory=cost_factory,
+            rf=rf,
             args=args,
         )
         _log.info("combined.sleeve.start", sleeve="low_vol")
@@ -177,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
             signal=low_vol_signal,
             cached_storage=cached_storage,
             cost_factory=cost_factory,
+            rf=rf,
             args=args,
         )
 
@@ -209,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
             spy_returns=spy_returns,
             mtum_returns=mtum_returns,
             usmv_returns=usmv_returns,
+            rf=rf,
             args=args,
             universe_config=universe_config,
         ),
@@ -278,6 +286,7 @@ def _run_sleeve(
     signal: SignalFn,
     cached_storage: PrefetchedPricesStorage,
     cost_factory: CostModelFactory,
+    rf: MonthlyRateProvider,
     args: argparse.Namespace,
 ) -> BacktestResults:
     """One long-only top-decile sleeve under the supplied cost config."""
@@ -285,7 +294,7 @@ def _run_sleeve(
         universe_builder=builder,
         portfolio=LongOnlyDecile(),
         cost_model=cost_factory(),
-        rate_provider=FlatRateProvider(annual_rate=_RF_FALLBACK_ANNUAL),
+        rate_provider=rf,
         prices_storage=cached_storage,
         signal_fn=signal,
     )
@@ -448,10 +457,11 @@ def _annualised_vol(daily: pd.Series) -> float:
     return float(float(daily.std(ddof=1)) * (_TRADING_DAYS_PER_YEAR**0.5))
 
 
-def _sharpe(daily: pd.Series, rf_annual: float) -> float:
+def _sharpe(daily: pd.Series, rf: MonthlyRateProvider) -> float:
     if len(daily) < _MIN_OBS_FOR_STD:
         return 0.0
-    excess = daily - rf_annual / _TRADING_DAYS_PER_YEAR
+    window = pd.DatetimeIndex(daily.index)
+    excess = daily_excess_returns(daily, rf.get_rates(window[0].date(), window[-1].date()))
     std = float(excess.std(ddof=1))
     if std == 0.0:
         return 0.0
@@ -485,7 +495,7 @@ def _capm_beta_alpha(
     strategy_daily: pd.Series,
     market_daily: pd.Series,
     *,
-    rf_annual: float,
+    rf: MonthlyRateProvider,
 ) -> CapmResult:
     """Monthly CAPM regression. Returns beta, alpha and 95% CI."""
     nan = CapmResult(
@@ -505,7 +515,7 @@ def _capm_beta_alpha(
     )
     if len(aligned) < _MIN_OBS_FOR_STD:
         return nan
-    rf_monthly = rf_annual / 12.0
+    rf_monthly = rf.monthly_on(pd.DatetimeIndex(aligned.index))
     s_excess = aligned["s"] - rf_monthly
     m_excess = aligned["m"] - rf_monthly
     var_m = float(m_excess.var(ddof=1))
@@ -649,6 +659,7 @@ def _render_report(
     spy_returns: pd.Series,
     mtum_returns: pd.Series,
     usmv_returns: pd.Series,
+    rf: MonthlyRateProvider,
     args: argparse.Namespace,
     universe_config: UniverseConfig,
 ) -> str:
@@ -665,13 +676,13 @@ def _render_report(
         ),
         annualized_return=_annualised_return(combined.net_returns),
         annualized_volatility=_annualised_vol(combined.net_returns),
-        sharpe_ratio=_sharpe(combined.net_returns, _RF_FALLBACK_ANNUAL),
+        sharpe_ratio=_sharpe(combined.net_returns, rf),
         max_drawdown=_max_drawdown(combined.equity_curve),
     )
 
-    spy_summary = _series_summary("SPY", spy_returns)
-    mtum_summary = _series_summary("MTUM", mtum_returns)
-    usmv_summary = _series_summary("USMV", usmv_returns)
+    spy_summary = _series_summary("SPY", spy_returns, rf)
+    mtum_summary = _series_summary("MTUM", mtum_returns, rf)
+    usmv_summary = _series_summary("USMV", usmv_returns, rf)
 
     side_by_side = _format_side_by_side(
         [c_summary, m_summary, lv_summary, spy_summary, mtum_summary, usmv_summary]
@@ -688,15 +699,9 @@ def _render_report(
     )
 
     # CAPM regressions vs SPY for combined + sleeves.
-    c_capm = _capm_beta_alpha(
-        combined.net_returns, spy_returns, rf_annual=_RF_FALLBACK_ANNUAL
-    )
-    m_capm = _capm_beta_alpha(
-        m_results.daily_total_returns, spy_returns, rf_annual=_RF_FALLBACK_ANNUAL
-    )
-    lv_capm = _capm_beta_alpha(
-        lv_results.daily_total_returns, spy_returns, rf_annual=_RF_FALLBACK_ANNUAL
-    )
+    c_capm = _capm_beta_alpha(combined.net_returns, spy_returns, rf=rf)
+    m_capm = _capm_beta_alpha(m_results.daily_total_returns, spy_returns, rf=rf)
+    lv_capm = _capm_beta_alpha(lv_results.daily_total_returns, spy_returns, rf=rf)
 
     # Sleeve-level monthly correlation — the diversification measure.
     sleeve_corr = _monthly_corr(
@@ -835,7 +840,7 @@ def _sleeve_summary(name: str, results: BacktestResults) -> SleeveSummary:
     )
 
 
-def _series_summary(name: str, returns: pd.Series) -> SleeveSummary:
+def _series_summary(name: str, returns: pd.Series, rf: MonthlyRateProvider) -> SleeveSummary:
     """Build a SleeveSummary from a daily-return series alone (used
     for SPY/MTUM/USMV which have no BacktestResults wrapper)."""
     if returns.empty:
@@ -853,7 +858,7 @@ def _series_summary(name: str, returns: pd.Series) -> SleeveSummary:
         total_return=float(equity.iloc[-1] - 1.0),
         annualized_return=_annualised_return(returns),
         annualized_volatility=_annualised_vol(returns),
-        sharpe_ratio=_sharpe(returns, _RF_FALLBACK_ANNUAL),
+        sharpe_ratio=_sharpe(returns, rf),
         max_drawdown=_max_drawdown(equity),
     )
 
