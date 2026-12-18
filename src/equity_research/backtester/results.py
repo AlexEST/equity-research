@@ -52,7 +52,8 @@ class BacktestResults:
     * ``weights_history`` — DataFrame (one row per trading day) of
       drifted weights; one column per security_id.
     * ``turnover_per_rebalance`` — Series indexed by rebalance date,
-      one-sided turnover (sum of |new - old|).
+      traded notional as a fraction of NAV, buys and sells both
+      counted (sum of |new - old|; a full book swap is 2.0).
     * ``costs_per_rebalance`` — DataFrame indexed by rebalance date
       with columns ``spread_impact``, ``commission``, ``borrow``,
       ``total``.
