@@ -908,6 +908,22 @@ def _yearly_sharpe(returns: pd.Series) -> pd.DataFrame:
 # ----- report ------------------------------------------------------------
 
 
+def _costs_description(cost_model: str) -> str:
+    """Report header line for the cost model the run actually used."""
+    if cost_model == "tiered":
+        tiered = MCapTieredCostConfig()
+        tiers = " / ".join(f"{t.bps_round_trip:g}" for t in tiered.tiers)
+        return (
+            f"mcap-tiered `MCapTieredCostConfig` ({tiers} bps round-trip by mcap tier, "
+            f"{tiered.short_borrow_bps_annual:g} bps annual short borrow)"
+        )
+    flat = TransactionCostConfig()
+    return (
+        f"flat `TransactionCostConfig` ({flat.cost_bps_round_trip:g} bps round-trip, "
+        f"{flat.short_borrow_bps_annual:g} bps annual short borrow)"
+    )
+
+
 def _render_report(
     *,
     factor: FactorSpec,
@@ -943,7 +959,7 @@ def _render_report(
 **Initial capital:** {args.initial_capital:,.0f}
 **Rebalance:** monthly
 **Universe rule:** custom (see below)
-**Costs:** default `TransactionCostConfig` (10 bps round-trip, 50 bps annual short borrow)
+**Costs:** {_costs_description(args.cost_model)}
 
 {exposure_line}
 
