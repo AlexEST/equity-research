@@ -159,3 +159,51 @@ def _obs(period_end: date, filed: date, val: float) -> dict[str, object]:
         "form": "10-Q",
         "filed": filed.isoformat(),
     }
+
+
+def _share_obs(end: date, filed: date, val: int, *, form: str = "10-Q") -> dict[str, object]:
+    return {**_obs(end, filed, val), "form": form}
+
+
+def _share_payload(*, form: str) -> dict[str, object]:
+    """One filing that states its share count in all three places."""
+    end, filed = date(2024, 9, 30), date(2024, 10, 23)
+    payload = companyfacts_payload(
+        extra_concepts={
+            "CommonStockSharesOutstanding": {
+                "units": {"shares": [_share_obs(end, filed, 1_000, form=form)]}
+            },
+            "WeightedAverageNumberOfSharesOutstandingBasic": {
+                "units": {
+                    "shares": [
+                        {**_share_obs(end, filed, 980, form=form), "start": "2024-07-01"},
+                    ]
+                }
+            },
+        }
+    )
+    payload["facts"]["dei"] = {
+        "EntityCommonStockSharesOutstanding": {
+            "units": {"shares": [_share_obs(date(2024, 10, 18), filed, 1_010, form=form)]}
+        }
+    }
+    return payload
+
+
+def _share_values(payload: dict[str, object]) -> dict[str, Decimal]:
+    facts = parse_company_facts(payload)
+    return {f.metric_name: f.value for f in facts if "shares" in f.metric_name}
+
+
+def test_parse_company_facts_reads_every_place_a_filing_states_its_share_count() -> None:
+    assert _share_values(_share_payload(form="10-Q")) == {
+        "shares_outstanding_cover": Decimal(1_010),
+        "shares_outstanding": Decimal(1_000),
+        "weighted_shares_basic": Decimal(980),
+    }
+
+
+def test_foreign_annual_reports_do_not_add_new_share_counts() -> None:
+    """A 20-F counts ordinary shares while the US price is per ADS, so
+    the extra sources would misstate market cap by the ADS ratio."""
+    assert _share_values(_share_payload(form="20-F")) == {"shares_outstanding": Decimal(1_000)}
