@@ -216,7 +216,10 @@ def _portfolio_row(
 
 def _project_comparison(history: LongHistory, project: pd.DataFrame) -> list[str]:
     months = project.index
-    rows = []
+    market = history.measure(history.market.loc[months])
+    rows = [
+        f"| US market | - | {market.annualized_return:.2%} | - | {market.sharpe_ratio:.2f} | - |"
+    ]
     for name, column in _PROJECT_COLUMN.items():
         library = history.measure(history.portfolios.loc[months, name])
         ours = history.measure(project[column])

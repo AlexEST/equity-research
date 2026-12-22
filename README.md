@@ -128,6 +128,17 @@ volatility target) met the goal on none of the five portfolios over
 2014-2024: on SPY itself it cut the drawdown from -33.7% to -18.1% but
 the Sharpe fell from 0.73 to 0.58.
 
+### Do the ideas hold once delisted companies are counted?
+
+[results/long_history/long_history.md](results/long_history/long_history.md)
+judges the same two ideas on the Ken French library portfolios (CRSP,
+delisted companies included, 1963-07 to 2026-10), after our own trading
+costs. Half momentum, half low volatility had a Sharpe of 0.57 against
+0.46 for the market over the whole history, but the edge comes from
+before 1994: from 2014 on it is 0.73 against 0.78, with a smaller
+drawdown (-19.7% against -24.8%, month-ends). Momentum alone returned
+more than the market in both, at about one and a half times its risk.
+
 ### What this study deliberately did **not** cover
 
 * No walk-forward / out-of-sample — there is no point doing OOS on a
