@@ -26,6 +26,7 @@ ticker renames) only writes the deltas.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -55,6 +56,15 @@ _TYPE_TO_ASSET_TYPE = {
     "Common Stock": AssetType.common_stock,
     "Preferred Stock": AssetType.preferred_stock,
 }
+
+# The vendor types many preferred lines, warrants, units and rights as Common
+# Stock. NYSE marks them in the code: NEE-P-T, OXY-WT, BAC-WS-A, AIIA-U.
+# Share classes have other letters (BRK-B, MKC-V).
+_PREFERRED_CODE = re.compile(r"-P")
+_WARRANT_UNIT_OR_RIGHT_CODE = re.compile(r"-[RUW]")
+# Notes (AT&T, Southern, Huntington) and a warrant (Hertz) with no such mark.
+# Each would otherwise carry its issuer's whole market cap.
+_NOT_COMMON_UNMARKED: frozenset[str] = frozenset({"TBB", "SOJD", "SOJE", "HBANL", "HTZWW"})
 
 _ONE_DAY = timedelta(days=1)
 
@@ -95,6 +105,29 @@ def filter_symbols(symbols: Iterable[ExchangeSymbol]) -> list[ExchangeSymbol]:
     return [s for s in symbols if s.type in ALLOWED_TYPES and s.exchange in ALLOWED_EXCHANGES]
 
 
+def _asset_type(symbol: ExchangeSymbol) -> AssetType:
+    # filter_symbols guarantees a known type for every row that gets here.
+    assert symbol.type is not None
+    if symbol.code in _NOT_COMMON_UNMARKED or _WARRANT_UNIT_OR_RIGHT_CODE.search(symbol.code):
+        return AssetType.other
+    if _PREFERRED_CODE.search(symbol.code):
+        return AssetType.preferred_stock
+    return _TYPE_TO_ASSET_TYPE[symbol.type]
+
+
+def _without_lines_under_a_common_isin(
+    symbols: list[ExchangeSymbol], common_isins: frozenset[str]
+) -> list[ExchangeSymbol]:
+    """Drop preferred and other lines that carry a common stock's ISIN.
+
+    The vendor stamps JPMorgan's common ISIN on each of its preferred lines.
+    Matched by ISIN, they would overwrite the common's name and type.
+    """
+    return [
+        s for s in symbols if _asset_type(s) is AssetType.common_stock or s.isin not in common_isins
+    ]
+
+
 def load_universe(
     session: Session,
     *,
@@ -127,6 +160,11 @@ def load_universe(
 
     active = filter_symbols(parse_exchange_symbols(active_raw))
     delisted = filter_symbols(parse_exchange_symbols(delisted_raw))
+    common_isins = frozenset(
+        s.isin for s in active + delisted if s.isin and _asset_type(s) is AssetType.common_stock
+    )
+    active = _without_lines_under_a_common_isin(active, common_isins)
+    delisted = _without_lines_under_a_common_isin(delisted, common_isins)
     stats.after_filter = len(active) + len(delisted)
 
     _log.info(
@@ -271,14 +309,10 @@ def _resolve_security(
 
 
 def _insert_security(session: Session, symbol: ExchangeSymbol) -> Security:
-    # filter_symbols guarantees both type and name are present for
-    # rows that reach this far, but be defensive in case some data
-    # path skips the filter.
-    assert symbol.type is not None
     security = Security(
         isin=symbol.isin,
         name=symbol.name or symbol.code,
-        asset_type=_TYPE_TO_ASSET_TYPE[symbol.type].value,
+        asset_type=_asset_type(symbol).value,
         primary_exchange=symbol.exchange,
     )
     session.add(security)
@@ -303,10 +337,7 @@ def _update_security(security: Security, symbol: ExchangeSymbol) -> bool:
     if symbol.name is not None and security.name != symbol.name:
         security.name = symbol.name
         changed = True
-    # filter_symbols ensures symbol.type is in ALLOWED_TYPES (i.e. non-None)
-    # by the time _update_security is reached.
-    assert symbol.type is not None
-    new_asset_type = _TYPE_TO_ASSET_TYPE[symbol.type].value
+    new_asset_type = _asset_type(symbol).value
     if security.asset_type != new_asset_type:
         security.asset_type = new_asset_type
         changed = True
