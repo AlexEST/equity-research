@@ -47,7 +47,7 @@ _PCT_PER_UNIT = 100.0
 _TRADES_PER_ROUND_TRIP = 2.0
 
 
-def _one_way_rate(bps_round_trip: float) -> float:
+def one_way_rate(bps_round_trip: float) -> float:
     """Fraction of traded notional paid on a single buy or sell.
 
     Traded notional ``sum(|new - old|)`` counts the buy and the sell of
@@ -128,7 +128,7 @@ class TransactionCostModel:
 
     def _spread_impact(self, changes: pd.Series, *, portfolio_value: float) -> float:
         traded_notional = float(changes.abs().sum())
-        return traded_notional * portfolio_value * _one_way_rate(self._cfg.cost_bps_round_trip)
+        return traded_notional * portfolio_value * one_way_rate(self._cfg.cost_bps_round_trip)
 
     def _borrow(
         self,
@@ -221,7 +221,7 @@ def _default_mcap_tiers() -> tuple[MCapBpsTier, ...]:
     Higher mcap = lower spread. Half-spread numbers from the spec
     are doubled here because tiers are quoted as **round-trip**
     numbers; each individual buy or sell pays half of it (see
-    :func:`_one_way_rate`).
+    :func:`one_way_rate`).
     """
     return (
         MCapBpsTier(min_mcap_usd=50_000_000_000.0, bps_round_trip=6.0),   # > $50B
@@ -361,7 +361,7 @@ class MCapTieredCostModel:
             if change_f == 0.0:
                 continue
             mcap = mcap_by_id.get(int(sid))
-            total += abs(change_f) * portfolio_value * _one_way_rate(self._bps_for(mcap))
+            total += abs(change_f) * portfolio_value * one_way_rate(self._bps_for(mcap))
         return total
 
     def _borrow(

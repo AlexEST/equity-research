@@ -29,6 +29,8 @@ Outputs (under ``results/momentum_lowvol_combined/``):
 * ``drawdown_combined.png`` — combined net drawdown
 * ``sleeve_weights.png`` — drift of the sleeve weights over time
   (reset to 0.5/0.5 on each monthly rebalance)
+* ``daily_returns.csv`` — net daily returns of both sleeves and the
+  combined book, the input of ``validate_timing.py``
 
 Prerequisites:
 
@@ -87,6 +89,7 @@ from equity_research.universe.rules import UniverseBuilder, UniverseConfig
 
 _log = get_logger(__name__)
 
+DAILY_RETURNS_FILE = "daily_returns.csv"
 _MIN_OBS_FOR_STD = 2
 _TRADING_DAYS_PER_YEAR = 252
 
@@ -207,6 +210,13 @@ def main(argv: list[str] | None = None) -> int:
         usmv_returns=usmv_returns,
         output_dir=output_dir,
     )
+    pd.DataFrame(
+        {
+            "momentum": m_results.daily_total_returns,
+            "low_vol": lv_results.daily_total_returns,
+            "combined": combined.net_returns,
+        }
+    ).to_csv(output_dir / DAILY_RETURNS_FILE, index_label="date")
     report_path = output_dir / "momentum_lowvol_combined.md"
     report_path.write_text(
         _render_report(
