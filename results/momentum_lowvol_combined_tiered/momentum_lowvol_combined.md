@@ -13,27 +13,27 @@ ADV60 >= $5,000,000, mcap >= $1,000,000,000.
 
 ## Headline decision
 
-**Adding the momentum sleeve is roughly neutral.** Combined Sharpe **0.67** vs low-vol-only **0.65** (Δ +0.02); the diversification benefit is real but the cost drag of the momentum sleeve offsets it.
+**Adding the momentum sleeve is roughly neutral.** Combined Sharpe **0.62** vs low-vol-only **0.64** (Δ -0.02); the diversification benefit is real but the cost drag of the momentum sleeve offsets it.
 
-* Sleeve-to-sleeve correlation (monthly): **+0.666**.
+* Sleeve-to-sleeve correlation (monthly): **+0.644**.
   Lower correlation drives the diversification benefit; if this is
   close to 1.0 the two sleeves are running similar bets.
-* Combined annualised return: **+12.93%**
-  (vs low-vol-only **+10.58%**, momentum-only
-  **+14.58%**).
-* Combined max drawdown: **-38.60%**
-  (vs low-vol-only **-39.88%**).
+* Combined annualised return: **+11.61%**
+  (vs low-vol-only **+10.07%**, momentum-only
+  **+12.43%**).
+* Combined max drawdown: **-37.84%**
+  (vs low-vol-only **-39.08%**).
 * Total sleeve-to-sleeve transfer cost over the window:
-  **$268** over
+  **$241** over
   **132** rebalances.
 
 ## Side-by-side (net of all costs)
 
 | Strategy | Total return | Annualised | Vol | Sharpe | Max DD |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Combined 50/50 | +277.37% | +12.93% | 18.56% | 0.67 | -38.60% |
-| Momentum 12-1 LO | +341.03% | +14.58% | 25.73% | 0.60 | -39.97% |
-| Low Vol 252 LO | +199.39% | +10.58% | 14.85% | 0.65 | -39.88% |
+| Combined 50/50 | +231.88% | +11.61% | 17.83% | 0.62 | -37.84% |
+| Momentum 12-1 LO | +258.87% | +12.43% | 24.81% | 0.54 | -38.13% |
+| Low Vol 252 LO | +184.81% | +10.07% | 14.27% | 0.64 | -39.08% |
 | SPY | +288.81% | +13.16% | 17.13% | 0.72 | -33.72% |
 | MTUM | +297.64% | +13.39% | 19.57% | 0.66 | -34.08% |
 | USMV | +211.17% | +10.89% | 14.21% | 0.69 | -33.10% |
@@ -42,20 +42,20 @@ ADV60 >= $5,000,000, mcap >= $1,000,000,000.
 
 | | Combined | Momentum | Low-vol | SPY | MTUM | USMV |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Combined** | +1.00 | +0.95 | +0.86 | +0.88 | +0.88 | +0.85 |
-| **Momentum** | +0.95 | +1.00 | +0.67 | +0.79 | +0.84 | +0.69 |
-| **Low-vol** | +0.86 | +0.67 | +1.00 | +0.83 | +0.76 | +0.94 |
-| **SPY** | +0.88 | +0.79 | +0.83 | +1.00 | +0.89 | +0.91 |
-| **MTUM** | +0.88 | +0.84 | +0.76 | +0.89 | +1.00 | +0.85 |
-| **USMV** | +0.85 | +0.69 | +0.94 | +0.91 | +0.85 | +1.00 |
+| **Combined** | +1.00 | +0.95 | +0.85 | +0.88 | +0.89 | +0.86 |
+| **Momentum** | +0.95 | +1.00 | +0.64 | +0.79 | +0.85 | +0.69 |
+| **Low-vol** | +0.85 | +0.64 | +1.00 | +0.82 | +0.75 | +0.94 |
+| **SPY** | +0.88 | +0.79 | +0.82 | +1.00 | +0.89 | +0.91 |
+| **MTUM** | +0.89 | +0.85 | +0.75 | +0.89 | +1.00 | +0.85 |
+| **USMV** | +0.86 | +0.69 | +0.94 | +0.91 | +0.85 | +1.00 |
 
 ## CAPM regressions vs SPY (monthly)
 
 | Strategy | Beta | Monthly alpha | Annualised alpha | Alpha t-stat | Annualised CI (95%) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Combined 50/50 | +0.975 | +0.0002 | +0.27% | +0.11 | [-4.41%, +4.94%] |
-| Momentum sleeve (LO) | +1.203 | +0.0001 | +0.11% | +0.03 | [-7.94%, +8.17%] |
-| Low-vol sleeve (LO) | +0.747 | +0.0004 | +0.44% | +0.19 | [-4.02%, +4.90%] |
+| Combined 50/50 | +0.937 | -0.0005 | -0.57% | -0.26 | [-4.97%, +3.82%] |
+| Momentum sleeve (LO) | +1.164 | -0.0012 | -1.48% | -0.37 | [-9.25%, +6.30%] |
+| Low-vol sleeve (LO) | +0.710 | +0.0003 | +0.35% | +0.16 | [-3.94%, +4.64%] |
 
 **Significance read:** an alpha t-stat with absolute value above 2
 clears the conventional bar for "alpha is distinguishable from zero
@@ -87,7 +87,7 @@ explicit transaction costs (and would pay tax drag and tracking
 costs that the ETF wrapper absorbs).
 
 The book-level monthly correlation between the two sleeves
-(**+0.666**) is the load-bearing diversification number.
+(**+0.644**) is the load-bearing diversification number.
 Low correlation means the combined book's volatility falls below
 the simple average of the two sleeves' vols (true diversification);
 high correlation means the two are essentially running the same

@@ -13,27 +13,27 @@ ADV60 >= $5,000,000, mcap >= $1,000,000,000.
 
 ## Headline decision
 
-**Adding the momentum sleeve helps.** Combined Sharpe of **0.69** is above the low-vol-only baseline of **0.67** by **+0.03**.
+**Adding the momentum sleeve is roughly neutral.** Combined Sharpe **0.65** vs low-vol-only **0.66** (Δ -0.01); the diversification benefit is real but the cost drag of the momentum sleeve offsets it.
 
-* Sleeve-to-sleeve correlation (monthly): **+0.666**.
+* Sleeve-to-sleeve correlation (monthly): **+0.644**.
   Lower correlation drives the diversification benefit; if this is
   close to 1.0 the two sleeves are running similar bets.
-* Combined annualised return: **+13.50%**
-  (vs low-vol-only **+10.87%**, momentum-only
-  **+15.44%**).
-* Combined max drawdown: **-38.57%**
-  (vs low-vol-only **-39.87%**).
+* Combined annualised return: **+12.19%**
+  (vs low-vol-only **+10.37%**, momentum-only
+  **+13.29%**).
+* Combined max drawdown: **-37.81%**
+  (vs low-vol-only **-39.06%**).
 * Total sleeve-to-sleeve transfer cost over the window:
-  **$278** over
+  **$250** over
   **132** rebalances.
 
 ## Side-by-side (net of all costs)
 
 | Strategy | Total return | Annualised | Vol | Sharpe | Max DD |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Combined 50/50 | +298.39% | +13.50% | 18.55% | 0.69 | -38.57% |
-| Momentum 12-1 LO | +378.56% | +15.44% | 25.72% | 0.63 | -39.93% |
-| Low Vol 252 LO | +208.08% | +10.87% | 14.85% | 0.67 | -39.87% |
+| Combined 50/50 | +250.77% | +12.19% | 17.82% | 0.65 | -37.81% |
+| Momentum 12-1 LO | +289.96% | +13.29% | 24.81% | 0.57 | -38.09% |
+| Low Vol 252 LO | +193.34% | +10.37% | 14.27% | 0.66 | -39.06% |
 | SPY | +288.81% | +13.16% | 17.13% | 0.72 | -33.72% |
 | MTUM | +297.64% | +13.39% | 19.57% | 0.66 | -34.08% |
 | USMV | +211.17% | +10.89% | 14.21% | 0.69 | -33.10% |
@@ -42,20 +42,20 @@ ADV60 >= $5,000,000, mcap >= $1,000,000,000.
 
 | | Combined | Momentum | Low-vol | SPY | MTUM | USMV |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Combined** | +1.00 | +0.95 | +0.86 | +0.88 | +0.88 | +0.85 |
-| **Momentum** | +0.95 | +1.00 | +0.67 | +0.79 | +0.84 | +0.69 |
-| **Low-vol** | +0.86 | +0.67 | +1.00 | +0.83 | +0.76 | +0.94 |
-| **SPY** | +0.88 | +0.79 | +0.83 | +1.00 | +0.89 | +0.91 |
-| **MTUM** | +0.88 | +0.84 | +0.76 | +0.89 | +1.00 | +0.85 |
-| **USMV** | +0.85 | +0.69 | +0.94 | +0.91 | +0.85 | +1.00 |
+| **Combined** | +1.00 | +0.95 | +0.85 | +0.88 | +0.89 | +0.86 |
+| **Momentum** | +0.95 | +1.00 | +0.64 | +0.79 | +0.85 | +0.69 |
+| **Low-vol** | +0.85 | +0.64 | +1.00 | +0.82 | +0.75 | +0.94 |
+| **SPY** | +0.88 | +0.79 | +0.82 | +1.00 | +0.89 | +0.91 |
+| **MTUM** | +0.89 | +0.85 | +0.75 | +0.89 | +1.00 | +0.85 |
+| **USMV** | +0.86 | +0.69 | +0.94 | +0.91 | +0.85 | +1.00 |
 
 ## CAPM regressions vs SPY (monthly)
 
 | Strategy | Beta | Monthly alpha | Annualised alpha | Alpha t-stat | Annualised CI (95%) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Combined 50/50 | +0.975 | +0.0006 | +0.77% | +0.32 | [-3.90%, +5.44%] |
-| Momentum sleeve (LO) | +1.203 | +0.0007 | +0.86% | +0.21 | [-7.20%, +8.91%] |
-| Low-vol sleeve (LO) | +0.747 | +0.0006 | +0.71% | +0.31 | [-3.76%, +5.17%] |
+| Combined 50/50 | +0.937 | -0.0000 | -0.06% | -0.03 | [-4.46%, +4.34%] |
+| Momentum sleeve (LO) | +1.165 | -0.0006 | -0.72% | -0.18 | [-8.50%, +7.06%] |
+| Low-vol sleeve (LO) | +0.709 | +0.0005 | +0.62% | +0.29 | [-3.67%, +4.92%] |
 
 **Significance read:** an alpha t-stat with absolute value above 2
 clears the conventional bar for "alpha is distinguishable from zero
@@ -87,7 +87,7 @@ explicit transaction costs (and would pay tax drag and tracking
 costs that the ETF wrapper absorbs).
 
 The book-level monthly correlation between the two sleeves
-(**+0.666**) is the load-bearing diversification number.
+(**+0.644**) is the load-bearing diversification number.
 Low correlation means the combined book's volatility falls below
 the simple average of the two sleeves' vols (true diversification);
 high correlation means the two are essentially running the same
