@@ -125,8 +125,12 @@ rest):
   `CommonStockSharesOutstanding`. Every filing is reduced to one count (cover
   page, else current balance sheet, else period average) in
   [share_counts.py](../src/equity_research/data/access/share_counts.py), and
-  every share class under a CIK gets it. The two extra sources skip 20-F: it
-  counts ordinary shares while the US price is per ADS.
+  every share class under a CIK gets it. Numbers filed in the wrong unit (100x
+  or more away from the issuer's last five years) and covers below half of the
+  filing's other two counts are dropped. A split changes the count on its day
+  rather than at the next filing; a spin-off that the vendor lists as a split
+  does not. 20-F filers get no count, hence no market cap: they report ordinary
+  shares while the US price is per ADS.
 - **Restatement marking is derived.** The loader writes every
   `(period_end, filing_date)` row it sees; once a batch is in, a single
   `UPDATE` flips `is_restatement = TRUE` on all but the earliest filing per

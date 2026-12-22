@@ -22,14 +22,16 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from equity_research.data.factors.mcap_panel import MCapPanel
 from equity_research.data.ingestion.eodhd.storage import PRICES_SCHEMA, PricesStorage
 from equity_research.data.storage.models import (
+    CorporateAction,
     FundamentalsFact,
     MetricDefinition,
     Security,
     SecurityTicker,
 )
-from equity_research.universe.data_access import UniverseDataReader
+from equity_research.universe.data_access import UniverseDataReader, UniverseDataReaderPrefetched
 
 pytestmark = pytest.mark.integration
 
@@ -103,7 +105,9 @@ def _seed_bars(
 
 def _shares_metric_id(session: Session) -> int:
     metric_id = session.scalar(
-        sa.select(MetricDefinition.metric_id).where(MetricDefinition.name == "shares_outstanding")
+        sa.select(MetricDefinition.metric_id).where(
+            MetricDefinition.name == "shares_outstanding_cover"
+        )
     )
     assert metric_id is not None
     return metric_id
@@ -283,3 +287,46 @@ def test_adv_drops_vendor_sentinel_bars(
     assert cands[0].adv_60d is None
     # close at t-1 remains valid (raw close, no sentinel involvement).
     assert cands[0].close_t_minus_1 == 1.0
+
+
+def test_both_readers_and_the_mcap_panel_agree(db_session: Session, tmp_path: Path) -> None:
+    """Two issuers that file on different days, one of which then splits."""
+    steady, splitting = _seed_security(db_session, name="A"), _seed_security(db_session, name="B")
+    storage = PricesStorage(tmp_path / "parquet")
+    first_day, split_day, as_of = date(2024, 1, 1), date(2024, 3, 20), date(2024, 4, 1)
+    for security in (steady, splitting):
+        _seed_bars(
+            storage,
+            security_id=security.security_id,
+            ticker=security.name,
+            bars=[(first_day + timedelta(days=i), 100.0, 10) for i in range(90)],
+        )
+    for security, filing_date in ((steady, date(2024, 2, 1)), (splitting, date(2024, 3, 1))):
+        _seed_shares_fact(
+            db_session,
+            security_id=security.security_id,
+            period_end=date(2024, 1, 31),
+            filing_date=filing_date,
+            shares=5e9,
+        )
+    db_session.add(
+        CorporateAction(
+            security_id=splitting.security_id,
+            action_type="stock_split",
+            effective_date=split_day,
+            knowable_date=split_day,
+            payload={"ratio_to": 2.0, "ratio_from": 1.0},
+            source="test",
+        )
+    )
+    db_session.flush()
+
+    expected = {steady.security_id: 5e9, splitting.security_id: 10e9}
+    for reader in (
+        UniverseDataReader(db_session, storage),
+        UniverseDataReaderPrefetched(db_session, storage),
+    ):
+        shares = {c.security_id: c.shares_outstanding for c in reader.list_candidates(as_of)}
+        assert shares == expected
+    caps = MCapPanel.build(session=db_session, storage=storage).lookup(as_of, list(expected))
+    assert caps == {security_id: 100.0 * count for security_id, count in expected.items()}
