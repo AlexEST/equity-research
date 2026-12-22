@@ -16,6 +16,10 @@ The equal-weighted blend is shown next to it for comparison only. So is
 the Ken French library's value-weighted half-and-half, which contains
 the delisted companies ours is missing.
 
+The year-by-year table and the returns without the best month were added
+after both results were known. They describe the lead and do not enter
+the verdict.
+
 Prerequisite: ``validate_combined.py --cost-model tiered --end
 2026-05-08``, once with ``--weighting equal`` and once with ``cap``,
 into ``results/blend_vs_spy/equal`` and ``results/blend_vs_spy/cap``.
@@ -76,6 +80,22 @@ def passes(evaluations: list[PeriodEvaluation]) -> bool:
     return all(evaluation.verdict is not Verdict.MISSES for evaluation in evaluations)
 
 
+def yearly_returns(daily: pd.Series) -> pd.Series:
+    return (1.0 + daily).groupby(pd.DatetimeIndex(daily.index).year).prod() - 1.0
+
+
+def best_month_against_spy(blend: pd.Series, spy: pd.Series) -> pd.Period:
+    """The calendar month in which ``blend`` was furthest ahead of ``spy``."""
+    daily = pd.DataFrame({"blend": blend, "spy": spy})
+    by_month = (1.0 + daily).groupby(pd.DatetimeIndex(daily.index).to_period("M")).prod()
+    months = pd.PeriodIndex(by_month.index)
+    return months[int((by_month["blend"] - by_month["spy"]).argmax())]
+
+
+def without_month(daily: pd.Series, month: pd.Period) -> pd.Series:
+    return daily[pd.DatetimeIndex(daily.index).to_period("M") != month]
+
+
 def main(argv: list[str] | None = None) -> int:
     configure_logging()
     args = _build_parser().parse_args(argv)
@@ -100,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         "\n".join(
             [
                 *_verdict_lines(cap_weighted[_COMBINED], equal_weighted[_COMBINED], market),
+                *_steadiness_lines(evaluate_blend(cap_weighted[_COMBINED], market), market),
                 *_library_lines(cap_weighted, load_long_history(fetcher)),
             ]
         ),
@@ -171,6 +192,42 @@ def _blend_row(name: str, evaluation: PeriodEvaluation, market: Market) -> str:
         f"| {versus.difference:+.2f} [{versus.ci_low:+.2f}, {versus.ci_high:+.2f}] "
         f"| {evaluation.verdict.value} |"
     )
+
+
+def _steadiness_lines(evaluations: list[PeriodEvaluation], market: Market) -> list[str]:
+    """Whether the lead over SPY is spread out or comes from a few good spells."""
+    by_year = pd.DataFrame(
+        {
+            "blend": pd.concat([yearly_returns(e.blend.daily_total_returns) for e in evaluations]),
+            "spy": pd.concat([yearly_returns(e.spy.daily_total_returns) for e in evaluations]),
+        }
+    )
+    lead = by_year["blend"] - by_year["spy"]
+    lines = [
+        "## How steady is the lead?",
+        "",
+        "Added after the results were known; not part of the verdict.",
+        f"The blend was ahead of SPY in {int((lead > 0).sum())} of {len(lead)} calendar years "
+        "(the first and the last are incomplete).",
+        "",
+        "| Year | Blend | SPY | Lead |",
+        "|---|---|---|---|",
+        *(
+            f"| {year} | {row.blend:.1%} | {row.spy:.1%} | {row.blend - row.spy:+.1%} |"
+            for year, row in by_year.iterrows()
+        ),
+        "",
+    ]
+    for evaluation in evaluations:
+        blend, spy = evaluation.blend.daily_total_returns, evaluation.spy.daily_total_returns
+        best = best_month_against_spy(blend, spy)
+        blend_rest = market.measure(without_month(blend, best))
+        spy_rest = market.measure(without_month(spy, best))
+        lines.append(
+            f"- {evaluation.period} without its best month against SPY ({best}): "
+            f"{blend_rest.annualized_return:.2%} a year, SPY {spy_rest.annualized_return:.2%}."
+        )
+    return [*lines, ""]
 
 
 def _library_lines(cap_weighted: pd.DataFrame, history: LongHistory) -> list[str]:

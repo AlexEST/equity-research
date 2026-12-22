@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-from scripts.validate_blend import evaluate_blend, passes
+from scripts.validate_blend import (
+    best_month_against_spy,
+    evaluate_blend,
+    passes,
+    without_month,
+    yearly_returns,
+)
 from scripts.validate_timing import Market, Verdict
 
 _SESSIONS = pd.bdate_range("2014-01-31", "2026-05-08")
@@ -52,3 +58,23 @@ def test_each_period_is_measured_on_its_own_days() -> None:
     assert check.blend.daily_total_returns.index[-1] == pd.Timestamp("2024-12-31")
     assert holdout.blend.daily_total_returns.index[0] == pd.Timestamp("2025-01-01")
     assert check.spy.total_return == pytest.approx(check.blend.total_return)
+
+
+def test_yearly_returns_compound_the_days_of_each_year() -> None:
+    days = pd.DatetimeIndex(["2024-12-30", "2024-12-31", "2025-01-02"])
+
+    by_year = yearly_returns(pd.Series([0.10, 0.10, -0.05], days))
+
+    assert by_year.to_dict() == pytest.approx({2024: 0.21, 2025: -0.05})
+
+
+def test_the_best_month_is_the_one_with_the_largest_lead_over_spy() -> None:
+    days = pd.DatetimeIndex(["2025-01-30", "2025-02-27", "2025-02-28", "2025-03-31"])
+    # March has the highest return of the blend, February the largest lead.
+    blend = pd.Series([0.01, 0.02, 0.02, 0.06], days)
+    spy = pd.Series([0.02, 0.00, 0.01, 0.05], days)
+
+    best = best_month_against_spy(blend, spy)
+
+    assert best == pd.Period("2025-02", freq="M")
+    assert without_month(blend, best).index.tolist() == [days[0], days[3]]

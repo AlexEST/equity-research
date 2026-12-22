@@ -85,6 +85,7 @@ document with all numbers and CIs is at
 | Low-Vol 252 LO | Top-decile by ``-stdev(252-day daily returns)``. Equal weight. |
 | Low-Vol 252 LS | Top-decile long, bottom-decile short. |
 | Combined 50/50 | Two LO sleeves with monthly 50/50 capital reset and sleeve-transfer cost. |
+| Combined 50/50, cap weights | The same two sleeves, each weighted by market cap. |
 | Momentum LO top-200 | Same as momentum LO but restricted to the top-200 by mcap, to test whether a flat-cost assumption was masking a large-cap edge. |
 
 ### Result
@@ -99,11 +100,12 @@ document with all numbers and CIs is at
 | MTUM (buy-hold)      | 0.66 | +13.39% | — | — |
 | USMV (buy-hold)      | 0.69 | +10.89% | — | — |
 
-Every in-house variant produces an alpha t-stat with absolute value
-**below 0.45**, far under the conventional |t| > 2 bar for "alpha
-distinguishable from zero on this sample". Every 95% CI on annualised alpha includes zero. SPY's Sharpe (0.72) beats every
-in-house variant. MTUM and USMV at 0.66-0.69 Sharpe also beat every
-tiered-cost in-house variant.
+Every in-house variant in this table produces an alpha t-stat with
+absolute value **below 0.45**, far under the conventional |t| > 2 bar
+for "alpha distinguishable from zero on this sample". Every 95% CI on
+annualised alpha includes zero. SPY (Sharpe 0.72), USMV (0.69) and MTUM
+(0.66) all beat every one of them. The cap-weighted blend has its own
+section below.
 
 The tiered costs published before 2026-12-22 were too high: a bug gave
 almost no company a market cap, so nearly every trade paid the small-cap
@@ -142,6 +144,34 @@ costs. Half momentum, half low volatility had a Sharpe of 0.60 against
 before 1994: from 2014 on it is 0.76 against 0.78, with a smaller
 drawdown (-19.4% against -24.8%, month-ends). Momentum alone returned
 more than the market in both, at about one and a half times its risk.
+
+### Does the blend beat SPY with market-cap weights?
+
+[results/blend_vs_spy/blend_vs_spy.md](results/blend_vs_spy/blend_vs_spy.md)
+weights each sleeve of the 50/50 blend by market cap instead of equally.
+Tiered costs, SPY on the same days:
+
+| Period | Portfolio | Annualised | Sharpe | Max DD |
+| --- | --- | ---: | ---: | ---: |
+| 2014-01-31 to 2024 | SPY | 13.47% | 0.73 | -33.7% |
+| | Blend, cap weights | 14.51% | 0.76 | -31.6% |
+| | Blend, equal weights | 11.50% | 0.62 | -38.5% |
+| 2025 to 2026-05-08 | SPY | 19.99% | 0.87 | -18.8% |
+| | Blend, cap weights | 27.63% | 1.14 | -18.2% |
+| | Blend, equal weights | 24.56% | 1.08 | -16.9% |
+
+It met the goal (a higher return than SPY) in both periods. That is not
+yet evidence of an edge:
+
+* Both intervals of the Sharpe difference contain zero: +0.03
+  [-0.24, +0.27] and +0.27 [-0.76, +1.01].
+* It was ahead of SPY in 6 of 13 calendar years. Without April 2026 the
+  lead since 2025 shrinks from 7.6 to 2.5 points a year.
+* The library's version, which includes delisted companies, led the
+  market by 0.5 points a year in 2014-2024 and trailed it from 2025 on
+  (9.73% against 17.63%).
+* The period from 2025 was added after the first result was seen, and
+  earlier runs had already used those years.
 
 ### What this study deliberately did **not** cover
 
@@ -269,6 +299,13 @@ uv run python -m scripts.validate_factor \
 # Combined 50/50 momentum + low-vol portfolio with monthly capital reset.
 uv run python -m scripts.validate_combined
 uv run python -m scripts.validate_combined --cost-model tiered
+
+# The blend with market-cap weights against SPY, 2014-2024 and from 2025.
+uv run python -m scripts.validate_combined --cost-model tiered --weighting equal \
+    --end 2026-05-08 --output-dir results/blend_vs_spy/equal
+uv run python -m scripts.validate_combined --cost-model tiered --weighting cap \
+    --end 2026-05-08 --output-dir results/blend_vs_spy/cap
+uv run python -m scripts.validate_blend
 ```
 
 Each run writes a Markdown report, three PNGs, and a CSV of universe
@@ -305,7 +342,8 @@ equity-research/
 │   ├── seed_spy.py                 # SPY benchmark security row
 │   ├── seed_factor_etfs.py         # MTUM + USMV benchmark rows
 │   ├── validate_factor.py          # per-factor LO + LS validation
-│   └── validate_combined.py        # 50/50 momentum + low-vol portfolio
+│   ├── validate_combined.py        # 50/50 momentum + low-vol portfolio
+│   └── validate_blend.py           # cap-weighted blend against SPY
 ├── src/equity_research/
 │   ├── config.py                   # pydantic-settings, .env, defaults
 │   ├── logging.py                  # structlog JSON
@@ -317,7 +355,7 @@ equity-research/
 │   │   └── storage/                # DB models, session helpers
 │   ├── universe/                   # builder + PIT data access readers
 │   ├── signals/                    # Momentum 12-1, Low-Vol 252
-│   ├── portfolio/                  # LongOnlyDecile, LongShortDecile
+│   ├── portfolio/                  # LongOnlyDecile, LongShortDecile, CapWeightedLongOnlyDecile
 │   ├── backtester/                 # engine, costs (flat + mcap-tiered), returns, results
 │   └── validation/                 # walk-forward, embargo, runner
 ├── results/                        # committed validation reports + decision doc
