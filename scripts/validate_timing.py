@@ -70,7 +70,8 @@ _HOLDOUT_START = pd.Timestamp("2025-01-01")
 _TREND_MONTHS = 10
 _VOL_TARGET = 0.12
 _VOL_LOOKBACK_DAYS = 21
-_SENSITIVITY_TREND_MONTHS = (6, 8, 10, 12)
+# Eleven is the longest average that SPY's history allows by January 1994.
+_SENSITIVITY_TREND_MONTHS = (6, 8, 10, 11)
 _SENSITIVITY_VOL_TARGETS = (0.08, 0.10, 0.12, 0.15)
 
 _BUY_AND_HOLD = "Always invested"
@@ -264,10 +265,21 @@ def main(argv: list[str] | None = None) -> int:
         for rule in (_BUY_AND_HOLD, *_RULES)
     ]
 
+    whole_history = [
+        _evaluate(
+            Portfolio("SPY", spy.truncate(_CHOICE_START), _ETF_ROUND_TRIP_BPS), rule, market
+        )
+        for rule in (_BUY_AND_HOLD, *_RULES)
+    ]
+
     args.output_dir.mkdir(parents=True, exist_ok=True)
     report_path = args.output_dir / "market_timing.md"
     report_path.write_text(
-        _render_report(chosen, choice, check, holdout, _sensitivity_rows(market)),
+        _render_report(
+            chosen,
+            Sections(choice=choice, check=check, holdout=holdout, whole_history=whole_history),
+            _sensitivity_rows(market),
+        ),
         encoding="utf-8",
     )
     print(f"Market-timing report written to {report_path}")
@@ -304,13 +316,17 @@ def _sensitivity_rows(market: Market) -> list[str]:
 # ----- report ------------------------------------------------------------
 
 
-def _render_report(
-    chosen: str,
-    choice: list[Evaluation],
-    check: list[Evaluation],
-    holdout: list[Evaluation],
-    sensitivity_rows: list[str],
-) -> str:
+@dataclass(frozen=True, slots=True)
+class Sections:
+    """The evaluations of each period of the protocol."""
+
+    choice: list[Evaluation]
+    check: list[Evaluation]
+    holdout: list[Evaluation]
+    whole_history: list[Evaluation]
+
+
+def _render_report(chosen: str, sections: Sections, sensitivity_rows: list[str]) -> str:
     return "\n".join(
         [
             "# Market timing against SPY",
@@ -319,7 +335,9 @@ def _render_report(
             "`scripts/validate_timing.py`. Exposure is decided from SPY at each month-end,",
             "filled at the next close, and the rest is held in 1-month T-bills.",
             "",
-            f"**Rule chosen on SPY 1994-2013: {chosen}.**",
+            f"**Rule chosen on SPY 1994-2013: {chosen}.** Goal met with it on 2014-2024: "
+            f"{_goal_count(chosen, sections.check)} portfolios; from 2025 on: "
+            f"{_goal_count(chosen, sections.holdout)}.",
             "",
             "- *Mix DD* is the drawdown of SPY + T-bills at the same volatility: what anyone",
             "  gets by simply holding less SPY.",
@@ -328,12 +346,16 @@ def _render_report(
             "- *Goal* is met by a higher annual return than SPY, or by a Sharpe at least as high",
             "  with a drawdown smaller than both SPY's and the mix's.",
             "",
-            *_section("Choice: SPY, 1994-2013", choice, chosen),
-            *_section("Check: 2014-2024, not used for the choice", check, chosen),
+            *_section("Choice: SPY, 1994-2013", sections.choice, chosen),
+            *_section("Check: 2014-2024, not used for the choice", sections.check, chosen),
             "The *Stocks* rows only contain companies that still trade today, which flatters",
             "them. The ETF rows do not have that problem.",
             "",
-            *_section("Holdout: 2025 on, ETFs only", holdout, chosen),
+            *_section("Holdout: 2025 on, ETFs only", sections.holdout, chosen),
+            *_section("Whole history: SPY", sections.whole_history, chosen),
+            "Added after the first run to show the size of the effect over several market",
+            "cycles. It contains the choice sample, so it is not a test.",
+            "",
             "## Sensitivity of the rules on SPY",
             "",
             "Computed after the choice and never used for it.",
@@ -344,6 +366,12 @@ def _render_report(
             "",
         ]
     )
+
+
+def _goal_count(chosen: str, evaluations: list[Evaluation]) -> str:
+    with_chosen_rule = [e for e in evaluations if e.rule == chosen]
+    met = sum(e.verdict is not Verdict.MISSES for e in with_chosen_rule)
+    return f"{met} of {len(with_chosen_rule)}"
 
 
 def _section(title: str, evaluations: list[Evaluation], chosen: str) -> list[str]:

@@ -66,8 +66,8 @@ document with all numbers and CIs is at
   [results/delta_top1000_vs_full_universe.md](results/delta_top1000_vs_full_universe.md)).
 * **Universe:** top-1000 by market cap, $1B mcap floor, $5M ADV60
   floor, $5 price floor, listing-days ≥ 252, common stock on NYSE
-  / NASDAQ / AMEX, 10% Russell-style buffer band. Market cap from
-  EDGAR ``shares_outstanding * raw close at t-1``. Also separately
+  / NASDAQ / AMEX, 10% Russell-style buffer band. Market cap is
+  the EDGAR share count (cover page first) times the raw close at t-1. Also separately
   tested on the top-200 segment.
 * **Cost models:** two — flat 10 bps round-trip, and tiered
   6 / 10 / 20 / 30 bps for the >$50B / $10B-$50B / $2B-$10B /
@@ -91,20 +91,24 @@ document with all numbers and CIs is at
 
 | Variant (tiered costs) | Sharpe | Annualised | Alpha t-stat vs SPY | Ann. alpha 95% CI |
 | --- | ---: | ---: | ---: | --- |
-| Momentum LO top-1000 | 0.52 | +13.93% | **-0.13** | [-9.89%, +8.63%] |
-| Momentum LO top-200  | 0.52 | +13.84% | **-0.03** | [-9.01%, +8.72%] |
-| Low-Vol LO top-1000  | 0.55 | +10.42% | **-0.20** | [-5.88%, +4.81%] |
-| Combined 50/50       | 0.55 | +12.20% | **-0.33** | [-6.49%, +4.62%] |
-| **SPY (buy-hold)**   | **0.66** | +13.16% | — | — |
-| MTUM (buy-hold)      | 0.61 | +13.39% | — | — |
-| USMV (buy-hold)      | 0.62 | +10.89% | — | — |
+| Momentum LO top-1000 | 0.55 | +12.74% | **-0.30** | [-8.98%, +6.58%] |
+| Momentum LO top-200  | 0.60 | +14.17% | **+0.31** | [-6.25%, +8.56%] |
+| Low-Vol LO top-1000  | 0.65 | +10.23% | **+0.22** | [-3.80%, +4.78%] |
+| Combined 50/50       | 0.62 | +11.61% | **-0.26** | [-4.97%, +3.82%] |
+| **SPY (buy-hold)**   | **0.72** | +13.16% | — | — |
+| MTUM (buy-hold)      | 0.66 | +13.39% | — | — |
+| USMV (buy-hold)      | 0.69 | +10.89% | — | — |
 
 Every in-house variant produces an alpha t-stat with absolute value
 **below 0.35** — an order of magnitude under the conventional |t| > 2
 bar for "alpha distinguishable from zero on this sample". Every 95%
-CI on annualised alpha includes zero. SPY's Sharpe (0.66) beats every
-in-house variant. MTUM and USMV at ~0.61-0.62 Sharpe also beat every
+CI on annualised alpha includes zero. SPY's Sharpe (0.72) beats every
+in-house variant. MTUM and USMV at 0.66-0.69 Sharpe also beat every
 tiered-cost in-house variant.
+
+These rows are, if anything, flattering: prices are loaded only for
+companies that still trade, so the names that went bankrupt or were
+bought out since 2014 are missing from the backtests.
 
 The honest summary:
 
@@ -113,6 +117,16 @@ The honest summary:
 > single-factor work is closed; the platform stays, but the search
 > over signal definitions / blends inside this scope was not
 > motivated.
+
+### Does market timing help?
+
+[results/market_timing/market_timing.md](results/market_timing/market_timing.md)
+asks whether cutting exposure can beat SPY, or match its Sharpe with a
+smaller drawdown. The rules and the test were committed before the first
+run. The rule chosen on SPY 1994-2013 (ten-month trend plus a 12%
+volatility target) met the goal on none of the five portfolios over
+2014-2024: on SPY itself it cut the drawdown from -33.7% to -18.1% but
+the Sharpe fell from 0.73 to 0.58.
 
 ### What this study deliberately did **not** cover
 
