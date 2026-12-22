@@ -28,7 +28,7 @@ def test_portfolios_pay_costs_and_start_when_every_series_exists(tmp_path: Path)
 
     history = load_long_history(FrenchDataFetcher(cache_dir=tmp_path))
 
-    momentum, low_vol = 0.04 - 0.0195 / 12, 0.02 - 0.0085 / 12
+    momentum, low_vol = 0.04 - 0.0139 / 12, 0.02 - 0.0058 / 12
     assert list(history.portfolios.index) == list(_MONTHS[1:])
     assert history.portfolios.iloc[0].tolist() == pytest.approx(
         [momentum, low_vol, (momentum + low_vol) / 2]

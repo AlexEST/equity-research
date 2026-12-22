@@ -15,6 +15,9 @@ Protocol, fixed on 2026-12-22 before any result was seen:
   volatility decile, and half of each, reset monthly.
 * Each pays the yearly cost our own sleeve paid under tiered costs in
   2014-2024. The benchmark, the value-weighted US market, pays nothing.
+  The first run used 1.95% and 0.85%, inflated by a market-cap bug that
+  charged almost every stock the small-cap rate; both were measured
+  again after the fix.
 * The goal is judged as in ``validate_timing.py``: a higher annual
   return than the market, or a Sharpe at least as high with a drawdown
   smaller than both the market's and that of the market + T-bill mix of
@@ -53,8 +56,8 @@ _BOOTSTRAP_BLOCK_MONTHS = 12
 _BOOTSTRAP_SEED = 20261222
 
 # Gross minus net annual return of our sleeves, tiered costs, 2014-2024.
-_MOMENTUM_COST_PER_YEAR = 0.0195
-_LOW_VOL_COST_PER_YEAR = 0.0085
+_MOMENTUM_COST_PER_YEAR = 0.0139
+_LOW_VOL_COST_PER_YEAR = 0.0058
 
 _MOMENTUM, _LOW_VOL, _COMBINED = "Momentum", "Low volatility", "Half and half"
 # The project's name for each portfolio in the daily returns file.
