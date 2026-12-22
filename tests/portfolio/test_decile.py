@@ -14,11 +14,20 @@ Per spec:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import date
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from equity_research.portfolio.decile import LongOnlyDecile, LongShortDecile
+from equity_research.portfolio.decile import (
+    CapWeightedLongOnlyDecile,
+    LongOnlyDecile,
+    LongShortDecile,
+)
+
+AS_OF = date(2024, 6, 28)
 
 
 def _signal(n: int, *, seed: int = 0) -> pd.Series:
@@ -33,7 +42,7 @@ def _signal(n: int, *, seed: int = 0) -> pd.Series:
 
 
 def test_long_only_decile_equal_weight() -> None:
-    weights = LongOnlyDecile().construct(_signal(100))
+    weights = LongOnlyDecile().construct(_signal(100), as_of=AS_OF)
     assert len(weights) == 10
     np.testing.assert_allclose(weights.to_numpy(), 0.1)
     assert weights.sum() == pytest.approx(1.0)
@@ -44,7 +53,7 @@ def test_long_only_decile_equal_weight() -> None:
 
 @pytest.mark.parametrize(("n", "expected"), [(850, 85), (1100, 110), (501, 50)])
 def test_long_only_decile_universe_variability(n: int, expected: int) -> None:
-    weights = LongOnlyDecile().construct(_signal(n))
+    weights = LongOnlyDecile().construct(_signal(n), as_of=AS_OF)
     assert len(weights) == expected
     assert weights.sum() == pytest.approx(1.0)
     np.testing.assert_allclose(weights.to_numpy(), 1.0 / expected)
@@ -54,7 +63,7 @@ def test_long_only_decile_universe_variability(n: int, expected: int) -> None:
 
 
 def test_long_short_decile_market_neutral() -> None:
-    weights = LongShortDecile().construct(_signal(100))
+    weights = LongShortDecile().construct(_signal(100), as_of=AS_OF)
     assert weights.sum() == pytest.approx(0.0, abs=1e-12)
     assert weights.abs().sum() == pytest.approx(2.0)
 
@@ -63,7 +72,7 @@ def test_long_short_decile_market_neutral() -> None:
 
 
 def test_long_short_decile_dollar_neutral() -> None:
-    weights = LongShortDecile().construct(_signal(200))
+    weights = LongShortDecile().construct(_signal(200), as_of=AS_OF)
     long_leg = weights[weights > 0]
     short_leg = weights[weights < 0]
     assert long_leg.sum() == pytest.approx(1.0)
@@ -78,7 +87,7 @@ def test_long_short_decile_dollar_neutral() -> None:
 def test_handles_nan_signals() -> None:
     sig = _signal(120)
     sig.iloc[::3] = np.nan  # ~40 NaNs
-    weights = LongOnlyDecile().construct(sig)
+    weights = LongOnlyDecile().construct(sig, as_of=AS_OF)
     valid_count = int(sig.notna().sum())
     expected_decile = valid_count // 10
     assert len(weights) == expected_decile
@@ -91,7 +100,7 @@ def test_handles_nan_signals() -> None:
 
 def test_too_small_universe_returns_empty(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level("WARNING"):
-        weights = LongOnlyDecile().construct(_signal(40))
+        weights = LongOnlyDecile().construct(_signal(40), as_of=AS_OF)
     assert weights.empty
     assert weights.dtype == "float64"
     # The warning carries the constructor name and the universe size
@@ -100,7 +109,7 @@ def test_too_small_universe_returns_empty(caplog: pytest.LogCaptureFixture) -> N
 
 
 def test_too_small_universe_long_short_returns_empty() -> None:
-    weights = LongShortDecile().construct(_signal(40))
+    weights = LongShortDecile().construct(_signal(40), as_of=AS_OF)
     assert weights.empty
 
 
@@ -114,8 +123,8 @@ def test_handles_ties_in_signal_deterministically() -> None:
         np.zeros(100),
         index=pd.Index(range(1, 101), name="security_id"),
     )
-    first = LongOnlyDecile().construct(sig)
-    second = LongOnlyDecile().construct(sig)
+    first = LongOnlyDecile().construct(sig, as_of=AS_OF)
+    second = LongOnlyDecile().construct(sig, as_of=AS_OF)
     pd.testing.assert_series_equal(first, second)
     # With all-zero signals, the top-decile by signal-then-id picks
     # the lowest-id 10 entries.
@@ -127,7 +136,7 @@ def test_long_short_ties_short_leg_picks_lowest_ids() -> None:
         np.zeros(100),
         index=pd.Index(range(1, 101), name="security_id"),
     )
-    weights = LongShortDecile().construct(sig)
+    weights = LongShortDecile().construct(sig, as_of=AS_OF)
     long_ids = sorted(weights[weights > 0].index.tolist())
     short_ids = sorted(weights[weights < 0].index.tolist())
     # All-zero signal: both ranks fall back to the security_id key.
@@ -143,8 +152,8 @@ def test_long_short_ties_short_leg_picks_lowest_ids() -> None:
 
 @pytest.mark.parametrize("n", [50, 75, 100, 250, 999, 1500])
 def test_decile_size_consistency(n: int) -> None:
-    long_only = LongOnlyDecile().construct(_signal(n))
-    long_short = LongShortDecile().construct(_signal(n))
+    long_only = LongOnlyDecile().construct(_signal(n), as_of=AS_OF)
+    long_short = LongShortDecile().construct(_signal(n), as_of=AS_OF)
     assert len(long_only) == n // 10
     long_count = int((long_short > 0).sum())
     short_count = int((long_short < 0).sum())
@@ -162,7 +171,7 @@ def test_long_only_picks_highest_signal_values() -> None:
         np.arange(n, dtype=float),  # 0, 1, ..., 99
         index=pd.Index(range(1, n + 1), name="security_id"),
     )
-    weights = LongOnlyDecile().construct(sig)
+    weights = LongOnlyDecile().construct(sig, as_of=AS_OF)
     # The 10 largest values sit at security_ids 91..100.
     assert sorted(weights.index.tolist()) == list(range(91, 101))
 
@@ -172,3 +181,67 @@ def test_exposures_are_class_constants() -> None:
     assert LongOnlyDecile().net_exposure == 1.0
     assert LongShortDecile().gross_exposure == 2.0
     assert LongShortDecile().net_exposure == 0.0
+
+
+# cap weights ---------------------------------------------------------------
+
+
+def _cap_weighted(
+    caps: dict[int, float], *, share_an_issuer: Sequence[int] = ()
+) -> CapWeightedLongOnlyDecile:
+    def market_caps(as_of: date, security_ids: Sequence[int]) -> dict[int, float]:
+        assert as_of == AS_OF
+        return {sid: caps[sid] for sid in security_ids if sid in caps}
+
+    return CapWeightedLongOnlyDecile(
+        market_caps=market_caps,
+        issuer_by_id={
+            sid: "shared" if sid in share_an_issuer else f"issuer {sid}" for sid in range(1, 101)
+        },
+    )
+
+
+def _rising_signal() -> pd.Series:
+    """Security 100 scores highest; the top decile of 100 is 91..100."""
+    ids = range(1, 101)
+    return pd.Series([float(sid) for sid in ids], index=pd.Index(ids, name="security_id"))
+
+
+def test_cap_weights_are_proportional_to_market_cap_within_the_decile() -> None:
+    caps = {sid: 10.0 for sid in range(1, 101)} | {100: 100.0, 1: 5_000.0}
+
+    weights = _cap_weighted(caps).construct(_rising_signal(), as_of=AS_OF)
+
+    assert list(weights.index) == list(range(91, 101))
+    assert weights.sum() == pytest.approx(1.0)
+    assert weights[100] == pytest.approx(100.0 / 190.0)
+    assert weights[91] == pytest.approx(10.0 / 190.0)
+
+
+@pytest.mark.parametrize(
+    ("classes", "weight_of_100"),
+    [
+        pytest.param((99, 100), 50.0 / 180.0, id="both classes in the decile"),
+        pytest.param((50, 100), 50.0 / 140.0, id="the other class in the universe only"),
+    ],
+)
+def test_share_classes_split_their_issuers_cap(
+    classes: tuple[int, int], weight_of_100: float
+) -> None:
+    """Every class carries the whole company's cap (GOOG and GOOGL)."""
+    caps = {sid: 10.0 for sid in range(1, 101)} | dict.fromkeys(classes, 100.0)
+
+    weights = _cap_weighted(caps, share_an_issuer=classes).construct(_rising_signal(), as_of=AS_OF)
+
+    assert weights.sum() == pytest.approx(1.0)
+    assert weights[100] == pytest.approx(weight_of_100)
+
+
+def test_a_pick_without_a_market_cap_is_an_error() -> None:
+    """The universe rule already asked for one, so the data disagree."""
+    with pytest.raises(ValueError, match="no market cap"):
+        _cap_weighted({100: 1.0}).construct(_rising_signal(), as_of=AS_OF)
+
+
+def test_cap_weighted_too_small_universe_returns_empty() -> None:
+    assert _cap_weighted({}).construct(_signal(40), as_of=AS_OF).empty

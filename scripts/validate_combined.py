@@ -22,6 +22,21 @@ i.e. is combined Sharpe > low-vol-standalone Sharpe? The report
 answers this directly alongside the standard side-by-side and
 factor-ETF comparison.
 
+Weights inside each sleeve (``--weighting``) are equal by default.
+``cap`` weighs the same picks by market cap. Protocol for that variant,
+fixed on 2026-12-22 before its first run:
+
+* Why: in 2014-2024 the value-weighted half-and-half of the Ken French
+  library had a Sharpe of 0.82 and ours, equal-weighted, 0.68 (monthly).
+  The weights are the most visible difference.
+* One run: tiered costs, top-1000, 2014-2024, whole issuers' caps split
+  between their share classes. No cap on a single name, no other blend.
+* The result is the combined book, always invested, against SPY, judged
+  by ``validate_timing.judge``: a higher annual return, or a Sharpe at
+  least as high with a drawdown smaller than both SPY's and that of the
+  SPY + T-bill mix of the same volatility. The sleeves and the timed
+  versions are shown for context and do not count as a pass.
+
 Outputs (under ``results/momentum_lowvol_combined/``):
 * ``momentum_lowvol_combined.md`` — the report
 * ``equity_combined.png`` — combined gross + net + each sleeve + SPY
@@ -45,9 +60,10 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
+from functools import cache
 from pathlib import Path
 
 import matplotlib
@@ -59,6 +75,7 @@ import sqlalchemy as sa
 
 from equity_research.backtester.costs import (
     CostModelProtocol,
+    MCapLookup,
     MCapTieredCostConfig,
     MCapTieredCostModel,
     TransactionCostModel,
@@ -81,7 +98,8 @@ from equity_research.data.ingestion.eodhd.storage import (
 from equity_research.data.storage.models import Security, SecurityTicker
 from equity_research.data.storage.session import session_scope
 from equity_research.logging import configure_logging, get_logger
-from equity_research.portfolio.decile import LongOnlyDecile
+from equity_research.portfolio.base import PortfolioConstructor
+from equity_research.portfolio.decile import CapWeightedLongOnlyDecile, LongOnlyDecile
 from equity_research.signals.low_vol import LowVol252Prefetched
 from equity_research.signals.momentum import Momentum12_1Prefetched
 from equity_research.universe.data_access import UniverseDataReaderPrefetched
@@ -165,10 +183,10 @@ def main(argv: list[str] | None = None) -> int:
         momentum_signal = Momentum12_1Prefetched(storage=storage)
         low_vol_signal = LowVol252Prefetched(storage=storage)
 
-        cost_factory = _build_cost_factory(
-            mode=args.cost_model,
-            session=session,
-            storage=storage,
+        market_caps = cache(lambda: _load_market_caps(session, storage))
+        cost_factory = _build_cost_factory(mode=args.cost_model, market_caps=market_caps)
+        portfolio = _build_portfolio(
+            weighting=args.weighting, session=session, market_caps=market_caps
         )
 
         _log.info("combined.sleeve.start", sleeve="momentum")
@@ -176,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             builder=builder,
             signal=momentum_signal,
             cached_storage=cached_storage,
+            portfolio=portfolio,
             cost_factory=cost_factory,
             rf=rf,
             args=args,
@@ -185,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
             builder=builder,
             signal=low_vol_signal,
             cached_storage=cached_storage,
+            portfolio=portfolio,
             cost_factory=cost_factory,
             rf=rf,
             args=args,
@@ -249,44 +269,43 @@ def _default_output_dir(args: argparse.Namespace) -> Path:
         parts.append(args.cost_model)
     if args.max_universe_size != 1000:  # noqa: PLR2004 — script default
         parts.append(f"top{args.max_universe_size}")
+    if args.weighting != "equal":
+        parts.append(f"{args.weighting}_weighted")
     return Path("results") / "_".join(parts)
 
 
-def _build_cost_factory(
-    *,
-    mode: str,
-    session: sa.orm.Session,
-    storage: PricesStorage,
-) -> CostModelFactory:
+def _load_market_caps(session: sa.orm.Session, storage: PricesStorage) -> MCapLookup:
+    panel = MCapPanel.build(session=session, storage=storage)
+    if panel.is_empty:
+        raise RuntimeError("tiered costs and cap weights need market caps, but the panel is empty")
+    return lambda as_of, security_ids: panel.lookup(as_of, list(security_ids))
+
+
+def _build_portfolio(
+    *, weighting: str, session: sa.orm.Session, market_caps: Callable[[], MCapLookup]
+) -> PortfolioConstructor:
+    if weighting == "equal":
+        return LongOnlyDecile()
+    issuers = session.execute(
+        sa.select(Security.security_id, Security.cik).where(Security.cik.is_not(None))
+    )
+    return CapWeightedLongOnlyDecile(
+        market_caps=market_caps(),
+        issuer_by_id={security_id: cik for security_id, cik in issuers if cik is not None},
+    )
+
+
+def _build_cost_factory(*, mode: str, market_caps: Callable[[], MCapLookup]) -> CostModelFactory:
     """Same shape as :func:`scripts.validate_factor._build_cost_factory`.
 
     Returns a zero-arg factory; ``flat`` reuses the engine default
-    config, ``tiered`` builds the mcap panel once and shares the
-    lookup across both sleeves.
+    config, ``tiered`` shares one market-cap lookup across both sleeves.
     """
     if mode == "flat":
-        def _flat() -> CostModelProtocol:
-            return TransactionCostModel()
-
-        return _flat
-
+        return TransactionCostModel
     if mode == "tiered":
-        panel = MCapPanel.build(session=session, storage=storage)
-        if panel.is_empty:
-            raise RuntimeError(
-                "--cost-model tiered requested but the mcap panel is empty"
-            )
-
-        def _lookup(as_of: date, ids: Sequence[int]) -> dict[int, float]:
-            return panel.lookup(as_of, list(ids))
-
-        cfg = MCapTieredCostConfig()
-
-        def _tiered() -> CostModelProtocol:
-            return MCapTieredCostModel(cfg, mcap_lookup=_lookup)
-
-        return _tiered
-
+        mcap_lookup = market_caps()
+        return lambda: MCapTieredCostModel(MCapTieredCostConfig(), mcap_lookup=mcap_lookup)
     raise ValueError(f"Unknown --cost-model mode: {mode!r}")
 
 
@@ -295,6 +314,7 @@ def _run_sleeve(
     builder: UniverseBuilder,
     signal: SignalFn,
     cached_storage: PrefetchedPricesStorage,
+    portfolio: PortfolioConstructor,
     cost_factory: CostModelFactory,
     rf: MonthlyRateProvider,
     args: argparse.Namespace,
@@ -302,7 +322,7 @@ def _run_sleeve(
     """One long-only top-decile sleeve under the supplied cost config."""
     deps = EngineDependencies(
         universe_builder=builder,
-        portfolio=LongOnlyDecile(),
+        portfolio=portfolio,
         cost_model=cost_factory(),
         rate_provider=rf,
         prices_storage=cached_storage,
@@ -660,6 +680,15 @@ def _write_plots(
 
 # ----- report ------------------------------------------------------------
 
+_WEIGHTING_TEXT = {
+    "equal": "equal",
+    "cap": "market cap, an issuer's cap split between its share classes",
+}
+_COST_TEXT = {
+    "flat": "10 bps round-trip on every name",
+    "tiered": "6 to 30 bps round-trip by market cap (`MCapTieredCostConfig`)",
+}
+
 
 def _render_report(
     *,
@@ -751,8 +780,8 @@ def _render_report(
 {universe_config.buffer_band_pct:.0%} buffer band; price >= ${universe_config.min_price:.0f},
 ADV60 >= ${universe_config.min_adv_60d:,.0f}, mcap >= ${universe_config.min_market_cap:,.0f}.
 **Rebalance:** monthly (both sleeves) + capital reset to 50/50 on the same dates.
-**Sleeve costs:** default `TransactionCostConfig` (10 bps round-trip,
-50 bps annual short borrow — N/A here since both sleeves are long-only).
+**Weights inside each sleeve:** {_WEIGHTING_TEXT[args.weighting]}.
+**Sleeve costs:** {_COST_TEXT[args.cost_model]}.
 **Sleeve-to-sleeve transfer:** **{args.sleeve_transfer_bps:.1f} bps** on each
 50/50 reset, applied to the dollars that actually move.
 
@@ -830,9 +859,6 @@ bet and combining them produces little risk-adjusted improvement.
 ## What is intentionally not in this report
 
 * No walk-forward; this is a single-window backtest.
-* No per-mcap-tier cost differentiation — flat 10 bps round-trip
-  across all names in both sleeves. The variable-cost work in step 2
-  of the roadmap is its own follow-up.
 * No allocation-size optimisation. The 50/50 split is the deliberate
   "to start" choice the user named; risk-parity or signal-strength-
   weighted blends are out of scope.
@@ -996,6 +1022,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--cost-model",
         choices=("flat", "tiered"),
         default="flat",
+    )
+    parser.add_argument(
+        "--weighting",
+        choices=tuple(_WEIGHTING_TEXT),
+        default="equal",
+        help="Weights inside each sleeve: equal, or by market cap.",
     )
     parser.add_argument(
         "--max-universe-size",

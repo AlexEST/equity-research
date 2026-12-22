@@ -41,8 +41,11 @@ class _EqualWeightAll(PortfolioConstructor):
     The default decile constructors cap the universe at 10% of
     members; with N=3 they would return an empty Series. We side-
     step that by going equal-weight across whatever the universe
-    builder returns.
+    builder returns. Remembers the dates it was asked about.
     """
+
+    def __init__(self) -> None:
+        self.asked_as_of: list[date] = []
 
     @property
     def gross_exposure(self) -> float:
@@ -52,7 +55,8 @@ class _EqualWeightAll(PortfolioConstructor):
     def net_exposure(self) -> float:
         return 1.0
 
-    def construct(self, signal: pd.Series) -> pd.Series:
+    def construct(self, signal: pd.Series, *, as_of: date) -> pd.Series:
+        self.asked_as_of.append(as_of)
         clean = signal.dropna()
         if clean.empty:
             return pd.Series(dtype="float64")
@@ -128,9 +132,10 @@ def test_engine_runs_end_to_end_on_synthetic_data(tmp_path: Path) -> None:
         data=_FakeUniverseDataAccess(candidates),
     )
 
+    portfolio = _EqualWeightAll()
     deps = EngineDependencies(
         universe_builder=builder,
-        portfolio=_EqualWeightAll(),
+        portfolio=portfolio,
         cost_model=TransactionCostModel(),
         rate_provider=FlatRateProvider(annual_rate=0.04),
         prices_storage=storage,
@@ -153,6 +158,7 @@ def test_engine_runs_end_to_end_on_synthetic_data(tmp_path: Path) -> None:
     # carry a smaller-but-non-zero cost driven by the drift the
     # portfolio accumulated since the previous rebalance (engine
     # diffs against drifted weights, not raw target weights).
+    assert portfolio.asked_as_of == [date(2024, 3, 28), date(2024, 6, 28), date(2024, 9, 30)]
     assert len(results.costs_per_rebalance) == 3
     assert len(results.turnover_per_rebalance) == 3
     assert results.costs_per_rebalance.iloc[0]["total"] > 0
@@ -356,7 +362,7 @@ class _FixedWeights(PortfolioConstructor):
     def net_exposure(self) -> float:
         return float(self._weights.sum())
 
-    def construct(self, signal: pd.Series) -> pd.Series:  # noqa: ARG002
+    def construct(self, signal: pd.Series, *, as_of: date) -> pd.Series:  # noqa: ARG002
         return self._weights.copy()
 
 

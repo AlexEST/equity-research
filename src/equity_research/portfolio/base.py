@@ -1,6 +1,6 @@
 """Portfolio constructor interface.
 
-A constructor is a pure function ``signal -> weights`` plus two
+A constructor is a pure function ``signal, date -> weights`` plus two
 self-describing exposure properties the backtester reads to size
 capital deployment:
 
@@ -18,6 +18,7 @@ of letting the backtester pre-allocate margin.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from datetime import date
 
 import pandas as pd
 
@@ -27,7 +28,7 @@ class PortfolioConstructor(ABC):
 
     Concrete subclasses must:
 
-    * implement :meth:`construct` (pure function signal -> weights).
+    * implement :meth:`construct` (pure function signal, date -> weights).
     * expose :attr:`gross_exposure` and :attr:`net_exposure` as
       constants describing the constructor's full-deployment shape.
 
@@ -47,8 +48,12 @@ class PortfolioConstructor(ABC):
         """Sum of signed weights at full deployment."""
 
     @abstractmethod
-    def construct(self, signal: pd.Series) -> pd.Series:
+    def construct(self, signal: pd.Series, *, as_of: date) -> pd.Series:
         """Turn a signal Series into a target-weight Series.
+
+        ``as_of`` is the rebalance date, for rules that weigh by
+        something other than the signal; only what was known before it
+        may be used.
 
         ``signal`` is a ``pd.Series`` indexed by ``security_id`` with
         float scores (higher = more attractive). NaN entries are

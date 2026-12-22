@@ -8,8 +8,8 @@ Composes everything built in 5a, 5b, 5c-i, 5c-ii, 5c-iii-A and
    the cross-section of eligible securities.
 3. ``signal_fn(date, universe) -> pd.Series`` -> the per-security
    factor scores. Injected so the engine is signal-agnostic.
-4. ``PortfolioConstructor.construct(signal)`` from 5c-i -> target
-   weights.
+4. ``PortfolioConstructor.construct(signal, as_of=...)`` from 5c-i ->
+   target weights.
 5. ``TransactionCostModel.compute_period_costs(...)`` from 5c-ii ->
    spread + commission + borrow at the rebalance.
 6. ``compute_holding_period`` from 5c-iii-A -> daily portfolio
@@ -123,7 +123,7 @@ class BacktestEngine:
                 rebal_date, previous_universe=prev_universe
             )
             signal = self._deps.signal_fn(rebal_date, universe)
-            target_weights = self._deps.portfolio.construct(signal)
+            target_weights = self._deps.portfolio.construct(signal, as_of=rebal_date)
 
             traded_ids = target_weights.index.union(prev_weights.index)
             prices_at_rebal = self._prices_at(rebal_date, traded_ids)
