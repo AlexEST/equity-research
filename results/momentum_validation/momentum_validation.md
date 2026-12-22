@@ -21,15 +21,15 @@ Gross exposure: 100%, net exposure: +100%.
 
 | Metric                | Value |
 | --------------------- | ----- |
-| Total return          | +301.46% |
-| Annualised return     | +13.59% |
-| Annualised volatility | 24.80% |
-| Sharpe ratio          | 0.58 |
-| Sortino ratio         | 0.74 |
-| Max drawdown          | -38.07% |
-| Calmar ratio          | 0.36 |
-| Total costs (USD)     | 14,279.27 |
-| Avg annual turnover   | 756.57% |
+| Total return          | +269.10% |
+| Annualised return     | +12.72% |
+| Annualised volatility | 24.55% |
+| Sharpe ratio          | 0.55 |
+| Sortino ratio         | 0.70 |
+| Max drawdown          | -38.75% |
+| Calmar ratio          | 0.33 |
+| Total costs (USD)     | 13,643.28 |
+| Avg annual turnover   | 765.31% |
 
 ## Cumulative return vs SPY
 
@@ -45,32 +45,32 @@ SPY total return over the window: **+288.81%**.
 
 |   year |    mean |    std |   sharpe |    n_obs |
 |-------:|--------:|-------:|---------:|---------:|
-|   2014 |  0.0004 | 0.0133 |   0.4517 | 232.0000 |
-|   2015 |  0.0002 | 0.0125 |   0.2855 | 252.0000 |
-|   2016 |  0.0002 | 0.0110 |   0.3175 | 252.0000 |
-|   2017 |  0.0011 | 0.0095 |   1.8745 | 251.0000 |
-|   2018 | -0.0002 | 0.0152 |  -0.2529 | 251.0000 |
-|   2019 |  0.0011 | 0.0104 |   1.7405 | 252.0000 |
-|   2020 |  0.0022 | 0.0261 |   1.3221 | 253.0000 |
-|   2021 |  0.0005 | 0.0207 |   0.4166 | 252.0000 |
-|   2022 | -0.0004 | 0.0181 |  -0.3483 | 251.0000 |
-|   2023 |  0.0006 | 0.0121 |   0.8067 | 250.0000 |
-|   2024 |  0.0011 | 0.0147 |   1.1993 | 252.0000 |
+|   2014 |  0.0004 | 0.0127 |   0.4617 | 232.0000 |
+|   2015 |  0.0002 | 0.0126 |   0.2922 | 252.0000 |
+|   2016 |  0.0002 | 0.0109 |   0.2473 | 252.0000 |
+|   2017 |  0.0010 | 0.0093 |   1.6556 | 251.0000 |
+|   2018 | -0.0002 | 0.0149 |  -0.2663 | 251.0000 |
+|   2019 |  0.0011 | 0.0102 |   1.7494 | 252.0000 |
+|   2020 |  0.0019 | 0.0260 |   1.1407 | 253.0000 |
+|   2021 |  0.0006 | 0.0200 |   0.4528 | 252.0000 |
+|   2022 | -0.0004 | 0.0182 |  -0.3101 | 251.0000 |
+|   2023 |  0.0007 | 0.0120 |   0.9114 | 250.0000 |
+|   2024 |  0.0011 | 0.0150 |   1.2043 | 252.0000 |
 
 ## Universe size over time
 
 ![Universe size](universe_size.png)
 
-Min / max / first / last membership over the window: **876 / 1072 / 876 / 1048**.
+Min / max / first / last membership over the window: **866 / 1072 / 866 / 1052**.
 
 COVID window (Jan -> Jun 2020):
 
-* 2020-01-31: 1061
-* 2020-02-28: 1059
-* 2020-03-31: 1050
-* 2020-04-30: 1054
-* 2020-05-29: 1053
-* 2020-06-30: 1061
+* 2020-01-31: 1068
+* 2020-02-28: 1063
+* 2020-03-31: 1048
+* 2020-04-30: 1055
+* 2020-05-29: 1058
+* 2020-06-30: 1062
 
 Top-1000-by-mcap universes are dominated by names whose market cap stays comfortably above the $1B floor through the COVID drawdown, so the dip magnitude is small even with the mcap filter live. The 10% buffer band also keeps marginal members in across the trough rather than letting them churn out and back in.
 
@@ -84,13 +84,13 @@ Aligned months in this run: **132**.
 
 | Measure | Value |
 | --- | --- |
-| Raw Pearson(strategy, UMD)              | -0.078 |
-| Residual Pearson(strategy - beta*MKT, UMD) | +0.367 |
-| Strategy market beta (vs SPY)           | +1.165 |
-| Strategy alpha (monthly, vs SPY)        | -0.0004 |
-| Alpha SE (monthly)                      | 0.0033 |
-| Alpha t-stat                            | -0.12 |
-| Alpha 95% CI (annualised)               | [-8.24%, +7.32%] |
+| Raw Pearson(strategy, UMD)              | -0.088 |
+| Residual Pearson(strategy - beta*MKT, UMD) | +0.376 |
+| Strategy market beta (vs SPY)           | +1.163 |
+| Strategy alpha (monthly, vs SPY)        | -0.0011 |
+| Alpha SE (monthly)                      | 0.0031 |
+| Alpha t-stat                            | -0.35 |
+| Alpha 95% CI (annualised)               | [-8.59%, +5.97%] |
 
 The **raw** correlation is the apples-to-oranges number: a long-only momentum portfolio runs ~1.0 beta to the market, and the market itself is weakly negatively correlated with UMD over most samples, so a low or slightly negative raw correlation here is mechanical, not a bug. The **residual** correlation strips that market beta out and is the apples-to-apples factor-purity read for this variant.
 
@@ -98,29 +98,29 @@ The **raw** correlation is the apples-to-oranges number: a long-only momentum po
 
 |   bps_round_trip | total_return   | annualized_return   |   sharpe | max_drawdown   |   total_costs |
 |-----------------:|:---------------|:--------------------|---------:|:---------------|--------------:|
-|                5 | +309.94%       | +13.81%             |     0.58 | -38.06%        |        10,163 |
-|               10 | +301.46%       | +13.59%             |     0.58 | -38.07%        |        14,279 |
-|               20 | +285.03%       | +13.16%             |     0.56 | -38.09%        |        22,197 |
-|               30 | +269.26%       | +12.73%             |     0.55 | -38.12%        |        29,711 |
+|                5 | +276.99%       | +12.94%             |     0.56 | -38.74%        |         9,809 |
+|               10 | +269.10%       | +12.72%             |     0.55 | -38.75%        |        13,643 |
+|               20 | +253.80%       | +12.29%             |     0.53 | -38.77%        |        21,020 |
+|               30 | +239.13%       | +11.85%             |     0.52 | -38.80%        |        28,021 |
 
 ## vs Long-short top/bottom decile variant
 
 | Metric | This (Long-only top decile) | Peer (Long-short top/bottom decile) | SPY |
 | --- | ---: | ---: | ---: |
-| Total return | +301.46% | +32.20% | +288.81% |
-| Annualised return | +13.59% | +2.59% | +13.16% |
-| Annualised vol | 24.80% | 26.59% | - |
-| Sharpe ratio | 0.58 | 0.17 | - |
-| Sortino ratio | 0.74 | 0.21 | - |
-| Max drawdown | -38.07% | -40.00% | - |
-| Calmar ratio | 0.36 | 0.06 | - |
-| Avg annual turnover | 756.57% | 1579.58% | - |
-| Total costs (USD) | 14,279 | 27,743 | - |
-| UMD raw correlation | -0.078 | +0.888 | - |
-| UMD residual correlation | +0.367 | +0.820 | - |
-| Market beta vs SPY | +1.165 | -0.327 | - |
-| Monthly alpha vs SPY | -0.0004 | +0.0057 | - |
-| Alpha t-stat | -0.12 | +1.19 | - |
+| Total return | +269.10% | +13.13% | +288.81% |
+| Annualised return | +12.72% | +1.14% | +13.16% |
+| Annualised vol | 24.55% | 26.01% | - |
+| Sharpe ratio | 0.55 | 0.12 | - |
+| Sortino ratio | 0.70 | 0.14 | - |
+| Max drawdown | -38.75% | -45.65% | - |
+| Calmar ratio | 0.33 | 0.02 | - |
+| Avg annual turnover | 765.31% | 1581.14% | - |
+| Total costs (USD) | 13,643 | 25,907 | - |
+| UMD raw correlation | -0.088 | +0.906 | - |
+| UMD residual correlation | +0.376 | +0.836 | - |
+| Market beta vs SPY | +1.163 | -0.346 | - |
+| Monthly alpha vs SPY | -0.0011 | +0.0046 | - |
+| Alpha t-stat | -0.35 | +1.01 | - |
 
 See `../momentum_strategy_summary.md` for the cross-variant decomposition (how much of long-only outperformance came from market beta vs alpha) and the multi-strategy fit discussion.
 

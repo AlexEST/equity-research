@@ -91,20 +91,24 @@ document with all numbers and CIs is at
 
 | Variant (tiered costs) | Sharpe | Annualised | Alpha t-stat vs SPY | Ann. alpha 95% CI |
 | --- | ---: | ---: | ---: | --- |
-| Momentum LO top-1000 | 0.55 | +12.74% | **-0.30** | [-8.98%, +6.58%] |
-| Momentum LO top-200  | 0.60 | +14.17% | **+0.31** | [-6.25%, +8.56%] |
-| Low-Vol LO top-1000  | 0.65 | +10.23% | **+0.22** | [-3.80%, +4.78%] |
-| Combined 50/50       | 0.62 | +11.61% | **-0.26** | [-4.97%, +3.82%] |
+| Momentum LO top-1000 | 0.54 | +12.45% | **-0.42** | [-8.83%, +5.73%] |
+| Momentum LO top-200  | 0.56 | +13.01% | **+0.07** | [-6.32%, +6.78%] |
+| Low-Vol LO top-1000  | 0.65 | +10.38% | **+0.29** | [-3.69%, +4.96%] |
+| Combined 50/50       | 0.62 | +11.50% | **-0.31** | [-4.90%, +3.55%] |
 | **SPY (buy-hold)**   | **0.72** | +13.16% | — | — |
 | MTUM (buy-hold)      | 0.66 | +13.39% | — | — |
 | USMV (buy-hold)      | 0.69 | +10.89% | — | — |
 
 Every in-house variant produces an alpha t-stat with absolute value
-**below 0.35** — an order of magnitude under the conventional |t| > 2
-bar for "alpha distinguishable from zero on this sample". Every 95%
-CI on annualised alpha includes zero. SPY's Sharpe (0.72) beats every
+**below 0.45**, far under the conventional |t| > 2 bar for "alpha
+distinguishable from zero on this sample". Every 95% CI on annualised alpha includes zero. SPY's Sharpe (0.72) beats every
 in-house variant. MTUM and USMV at 0.66-0.69 Sharpe also beat every
 tiered-cost in-house variant.
+
+The tiered costs published before 2026-12-22 were too high: a bug gave
+almost no company a market cap, so nearly every trade paid the small-cap
+rate. The same fix brought JPM, BAC, USB and other wrongly typed common
+stocks into the universe. The conclusions did not change.
 
 These rows are, if anything, flattering: prices are loaded only for
 companies that still trade, so the names that went bankrupt or were
@@ -133,10 +137,10 @@ the Sharpe fell from 0.73 to 0.58.
 [results/long_history/long_history.md](results/long_history/long_history.md)
 judges the same two ideas on the Ken French library portfolios (CRSP,
 delisted companies included, 1963-07 to 2026-10), after our own trading
-costs. Half momentum, half low volatility had a Sharpe of 0.57 against
+costs. Half momentum, half low volatility had a Sharpe of 0.60 against
 0.46 for the market over the whole history, but the edge comes from
-before 1994: from 2014 on it is 0.73 against 0.78, with a smaller
-drawdown (-19.7% against -24.8%, month-ends). Momentum alone returned
+before 1994: from 2014 on it is 0.76 against 0.78, with a smaller
+drawdown (-19.4% against -24.8%, month-ends). Momentum alone returned
 more than the market in both, at about one and a half times its risk.
 
 ### What this study deliberately did **not** cover

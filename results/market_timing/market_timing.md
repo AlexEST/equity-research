@@ -38,18 +38,18 @@ filled at the next close, and the rest is held in 1-month T-bills.
 | MTUM + USMV | Trend, 10 months | 84% | 7.64% | 12.1% | 0.54 | -27.3% | -24.7% | -0.19 [-0.66, +0.28] | no |
 | MTUM + USMV | Volatility target 12% | 84% | 10.10% | 11.7% | 0.75 | -20.1% | -23.9% | +0.02 [-0.29, +0.29] | Sharpe of SPY or better, smaller drawdown |
 | MTUM + USMV | **Trend and volatility target** | 76% | 7.77% | 10.6% | 0.61 | -17.5% | -21.8% | -0.12 [-0.60, +0.35] | no |
-| Stocks: momentum | Always invested | 100% | 12.43% | 24.8% | 0.54 | -38.1% | -45.9% | -0.20 [-0.63, +0.16] | no |
-| Stocks: momentum | Trend, 10 months | 84% | 6.21% | 20.6% | 0.32 | -43.5% | -39.4% | -0.41 [-1.01, +0.14] | no |
-| Stocks: momentum | Volatility target 12% | 84% | 9.31% | 19.2% | 0.48 | -26.9% | -37.2% | -0.25 [-0.75, +0.17] | no |
-| Stocks: momentum | **Trend and volatility target** | 76% | 6.04% | 18.1% | 0.33 | -33.3% | -35.3% | -0.40 [-1.00, +0.16] | no |
-| Stocks: low_vol | Always invested | 100% | 10.07% | 14.3% | 0.64 | -39.1% | -28.7% | -0.10 [-0.40, +0.33] | no |
-| Stocks: low_vol | Trend, 10 months | 84% | 5.86% | 9.7% | 0.48 | -20.9% | -20.2% | -0.26 [-0.82, +0.27] | no |
-| Stocks: low_vol | Volatility target 12% | 84% | 7.33% | 9.8% | 0.61 | -23.3% | -20.4% | -0.12 [-0.50, +0.27] | no |
-| Stocks: low_vol | **Trend and volatility target** | 76% | 5.42% | 8.6% | 0.48 | -15.8% | -18.0% | -0.26 [-0.82, +0.28] | no |
-| Stocks: combined | Always invested | 100% | 11.61% | 17.8% | 0.62 | -37.8% | -34.9% | -0.11 [-0.40, +0.16] | no |
-| Stocks: combined | Trend, 10 months | 84% | 6.33% | 13.6% | 0.41 | -28.9% | -27.5% | -0.33 [-0.88, +0.17] | no |
-| Stocks: combined | Volatility target 12% | 84% | 8.56% | 13.1% | 0.58 | -22.9% | -26.5% | -0.16 [-0.54, +0.17] | no |
-| Stocks: combined | **Trend and volatility target** | 76% | 5.96% | 12.0% | 0.42 | -21.9% | -24.4% | -0.32 [-0.87, +0.18] | no |
+| Stocks: momentum | Always invested | 100% | 12.13% | 24.6% | 0.53 | -38.8% | -45.6% | -0.21 [-0.61, +0.13] | no |
+| Stocks: momentum | Trend, 10 months | 84% | 6.22% | 20.2% | 0.32 | -38.6% | -38.8% | -0.41 [-1.00, +0.13] | no |
+| Stocks: momentum | Volatility target 12% | 84% | 9.26% | 18.9% | 0.48 | -26.0% | -36.7% | -0.25 [-0.74, +0.15] | no |
+| Stocks: momentum | **Trend and volatility target** | 76% | 6.14% | 17.8% | 0.34 | -30.1% | -34.8% | -0.40 [-0.99, +0.16] | no |
+| Stocks: low_vol | Always invested | 100% | 10.23% | 14.3% | 0.65 | -39.3% | -28.7% | -0.09 [-0.39, +0.34] | no |
+| Stocks: low_vol | Trend, 10 months | 84% | 6.09% | 9.8% | 0.50 | -20.9% | -20.3% | -0.24 [-0.79, +0.30] | no |
+| Stocks: low_vol | Volatility target 12% | 84% | 7.49% | 9.9% | 0.63 | -23.4% | -20.4% | -0.11 [-0.49, +0.28] | no |
+| Stocks: low_vol | **Trend and volatility target** | 76% | 5.63% | 8.7% | 0.50 | -15.7% | -18.1% | -0.23 [-0.80, +0.30] | no |
+| Stocks: combined | Always invested | 100% | 11.50% | 17.8% | 0.62 | -38.5% | -34.8% | -0.12 [-0.40, +0.15] | no |
+| Stocks: combined | Trend, 10 months | 84% | 6.42% | 13.5% | 0.42 | -27.9% | -27.2% | -0.32 [-0.85, +0.17] | no |
+| Stocks: combined | Volatility target 12% | 84% | 8.59% | 13.0% | 0.58 | -23.2% | -26.3% | -0.15 [-0.52, +0.16] | no |
+| Stocks: combined | **Trend and volatility target** | 76% | 6.09% | 11.9% | 0.43 | -20.8% | -24.2% | -0.30 [-0.85, +0.18] | no |
 
 The *Stocks* rows only contain companies that still trade today, which flatters
 them. The ETF rows do not have that problem.
