@@ -16,8 +16,8 @@ PIT cutoff: every input is taken at or before ``as_of - 1 day``
 * The bar used as ``close_t_minus_1`` (largest bar with
   ``date < as_of``).
 * The 60-day window for ADV (60 trading days ending at t-1).
-* The latest EDGAR ``shares_outstanding`` fact whose
-  ``filing_date < as_of``.
+* The latest EDGAR share count whose ``filing_date < as_of`` (see
+  :mod:`equity_research.data.access.share_counts`).
 
 ``listing_first_bar`` is taken as the earliest bar in the security's
 parquet history; it has no cutoff (it's a historical fact, not a
@@ -34,15 +34,11 @@ import polars as pl
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from equity_research.data.access.share_counts import latest_share_counts, load_share_counts
 from equity_research.data.ingestion.eodhd.storage import PricesStorage
-from equity_research.data.storage.models import (
-    FundamentalsFact,
-    MetricDefinition,
-    Security,
-)
+from equity_research.data.storage.models import Security
 from equity_research.universe.rules import UniverseCandidate
 
-_SHARES_METRIC = "shares_outstanding"
 _ADV_WINDOW = 60  # trading days
 
 # EODHD convention: ``close`` is the raw historical price, ``volume`` is
@@ -74,7 +70,7 @@ class UniverseDataReader:
     def list_candidates(self, as_of: date) -> list[UniverseCandidate]:
         cutoff = as_of - timedelta(days=1)
         securities = self._fetch_alive_securities(as_of)
-        shares_map = self._fetch_pit_shares(as_of)
+        shares_map = latest_share_counts(load_share_counts(self._session), as_of)
 
         candidates: list[UniverseCandidate] = []
         for sec in securities:
@@ -107,38 +103,6 @@ class UniverseDataReader:
                 )
             ).all()
         )
-
-    def _fetch_pit_shares(self, as_of: date) -> dict[int, float]:
-        """Latest ``shares_outstanding`` fact per security with
-        ``filing_date < as_of``.
-
-        Single SQL query; uses ``DISTINCT ON`` semantics expressed via
-        a window-row-number subquery (portable enough across pg/sqlite
-        even though our deploy is pg).
-        """
-        ranked = (
-            sa.select(
-                FundamentalsFact.security_id.label("security_id"),
-                FundamentalsFact.value.label("value"),
-                sa.func.row_number()
-                .over(
-                    partition_by=FundamentalsFact.security_id,
-                    order_by=FundamentalsFact.filing_date.desc(),
-                )
-                .label("rn"),
-            )
-            .join(
-                MetricDefinition,
-                FundamentalsFact.metric_id == MetricDefinition.metric_id,
-            )
-            .where(MetricDefinition.name == _SHARES_METRIC)
-            .where(FundamentalsFact.filing_date < as_of)
-            .subquery()
-        )
-        rows = self._session.execute(
-            sa.select(ranked.c.security_id, ranked.c.value).where(ranked.c.rn == 1)
-        ).all()
-        return {int(sid): float(value) for sid, value in rows}
 
     def _summarize_bars(
         self,
@@ -206,12 +170,13 @@ class UniverseDataReaderPrefetched:
             self._dv_panel,
             self._first_bar_map,
         ) = self._build_panels(storage)
+        self._share_counts = load_share_counts(session)
 
     def list_candidates(self, as_of: date) -> list[UniverseCandidate]:
         cutoff = as_of - timedelta(days=1)
         ts_cutoff = pd.Timestamp(cutoff)
         securities = self._fetch_alive_securities(as_of)
-        shares_map = self._fetch_pit_shares(as_of)
+        shares_map = latest_share_counts(self._share_counts, as_of)
 
         if self._close_panel.empty:
             return []
@@ -335,28 +300,6 @@ class UniverseDataReaderPrefetched:
                 )
             ).all()
         )
-
-    def _fetch_pit_shares(self, as_of: date) -> dict[int, float]:
-        ranked = (
-            sa.select(
-                FundamentalsFact.security_id.label("security_id"),
-                FundamentalsFact.value.label("value"),
-                sa.func.row_number()
-                .over(
-                    partition_by=FundamentalsFact.security_id,
-                    order_by=FundamentalsFact.filing_date.desc(),
-                )
-                .label("rn"),
-            )
-            .join(MetricDefinition, FundamentalsFact.metric_id == MetricDefinition.metric_id)
-            .where(MetricDefinition.name == _SHARES_METRIC)
-            .where(FundamentalsFact.filing_date < as_of)
-            .subquery()
-        )
-        rows = self._session.execute(
-            sa.select(ranked.c.security_id, ranked.c.value).where(ranked.c.rn == 1)
-        ).all()
-        return {int(sid): float(value) for sid, value in rows}
 
 
 __all__ = ["UniverseDataReader", "UniverseDataReaderPrefetched"]

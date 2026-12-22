@@ -110,16 +110,23 @@ rest):
 
 - **One endpoint, one cache.** Every CIK incurs exactly two HTTP calls — one
   to `/submissions/CIK*.json` (entity name + current tickers) and one to
-  `/api/xbrl/companyfacts/CIK*.json` (every reported us-gaap concept across
+  `/api/xbrl/companyfacts/CIK*.json` (every reported concept across
   history, including restatements). Both responses are written verbatim to
   `data/raw/edgar/` so reparsing the catalog or fixing a parser bug never
   re-hits SEC.
 - **Curated metric catalog.** The seed migration `0002_seed_core_metrics`
-  inserts 15 us-gaap concepts (revenue, net income, total assets, EPS basic
-  / diluted, opcf, capex, shares outstanding, etc.). Concepts outside the
+  inserts us-gaap concepts (revenue, net income, total assets, EPS basic
+  / diluted, opcf, capex, shares outstanding, etc.) and
+  `0005_share_count_metrics` two more places a filing states its share count. Concepts outside the
   catalog are silently skipped at parse time; adding a metric is a single
   follow-up migration plus one entry in
   `equity_research.data.ingestion.edgar.metrics.CORE_METRICS`.
+- **One rule for the share count.** About a quarter of issuers never tag
+  `CommonStockSharesOutstanding`. Every filing is reduced to one count (cover
+  page, else current balance sheet, else period average) in
+  [share_counts.py](../src/equity_research/data/access/share_counts.py), and
+  every share class under a CIK gets it. The two extra sources skip 20-F: it
+  counts ordinary shares while the US price is per ADS.
 - **Restatement marking is derived.** The loader writes every
   `(period_end, filing_date)` row it sees; once a batch is in, a single
   `UPDATE` flips `is_restatement = TRUE` on all but the earliest filing per

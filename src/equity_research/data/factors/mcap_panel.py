@@ -1,9 +1,10 @@
 """Market-capitalisation panel built from price + EDGAR shares.
 
-Mcap on a given trading day = ``raw close * latest shares_outstanding
-fact whose filing_date precedes the day``. Both ingredients are
-already on disk — adjusted close lives in the year-partitioned parquet,
-shares_outstanding lives in ``fundamentals_facts``. This module joins
+Mcap on a given trading day = ``raw close * latest share count whose
+filing_date precedes the day``. Both ingredients are already on disk —
+adjusted close lives in the year-partitioned parquet, share counts live
+in ``fundamentals_facts`` and are selected by
+:mod:`equity_research.data.access.share_counts`. This module joins
 them into a dense ``date * security_id -> mcap`` panel so downstream
 consumers (e.g. the mcap-tiered cost model) get an O(1) lookup
 without per-call queries.
@@ -20,9 +21,7 @@ filter (see ``src/equity_research/universe/rules.py``).
 
 Shares filings happen quarterly (10-Q) or annually (10-K). Between
 filings we **forward-fill** the share count, because that is what
-the issuer told the public until the next filing. This is the same
-forward-fill the universe builder's ``_fetch_pit_shares`` applies
-via ``DISTINCT ON / ORDER BY filing_date DESC LIMIT 1``.
+the issuer told the public until the next filing.
 """
 
 from __future__ import annotations
@@ -32,19 +31,14 @@ from pathlib import Path
 
 import pandas as pd
 import polars as pl
-import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from equity_research.data.access.share_counts import load_share_counts
 from equity_research.data.ingestion.eodhd.storage import PricesStorage
-from equity_research.data.storage.models import (
-    FundamentalsFact,
-    MetricDefinition,
-)
 from equity_research.logging import get_logger
 
 _log = get_logger(__name__)
 
-_SHARES_METRIC = "shares_outstanding"
 
 
 class MCapPanel:
@@ -97,8 +91,7 @@ class MCapPanel:
 
         Strategy:
 
-        1. Pull every ``shares_outstanding`` fact: ``security_id,
-           filing_date, value``. One SQL query.
+        1. Load the share counts: ``security_id, filing_date, value``.
         2. Build a wide ``date x security_id`` raw-close panel from
            the year-partitioned parquet (reuses the same approach
            that ``UniverseDataReaderPrefetched`` uses).
@@ -111,7 +104,7 @@ class MCapPanel:
         instance for the lifetime of the script run; rebuilding is
         not particularly expensive but is wasted work.
         """
-        shares_long = _load_shares_filings(session)
+        shares_long = load_share_counts(session)
         if shares_long.empty:
             _log.warning("mcap_panel.no_shares_facts")
             return cls(pd.DataFrame())
@@ -149,36 +142,6 @@ class MCapPanel:
             n_securities=mcap.shape[1],
         )
         return cls(mcap)
-
-
-def _load_shares_filings(session: Session) -> pd.DataFrame:
-    """Pull every ``shares_outstanding`` fact ordered by filing_date.
-
-    We keep ``filing_date`` (not ``period_end``) as the as-of axis:
-    the panel models *what the public knew on each date*, and a
-    filer's period-end value is only knowable after the filing
-    actually happens.
-    """
-    rows = session.execute(
-        sa.select(
-            FundamentalsFact.security_id,
-            FundamentalsFact.filing_date,
-            FundamentalsFact.value,
-        )
-        .join(MetricDefinition, FundamentalsFact.metric_id == MetricDefinition.metric_id)
-        .where(MetricDefinition.name == _SHARES_METRIC)
-        .order_by(FundamentalsFact.security_id, FundamentalsFact.filing_date)
-    ).all()
-    if not rows:
-        return pd.DataFrame(columns=["security_id", "filing_date", "value"])
-    df = pd.DataFrame(rows, columns=["security_id", "filing_date", "value"])
-    df["filing_date"] = pd.to_datetime(df["filing_date"])
-    df["security_id"] = df["security_id"].astype("int64")
-    df["value"] = df["value"].astype("float64")
-    # If a single (security_id, filing_date) has multiple rows
-    # (restatements), keep the latest filing — bitemporal correctness
-    # is provided by filing_date ordering downstream.
-    return df.drop_duplicates(subset=["security_id", "filing_date"], keep="last")
 
 
 def _build_close_panel(storage: PricesStorage) -> pd.DataFrame:
