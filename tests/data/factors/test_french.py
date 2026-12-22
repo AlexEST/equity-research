@@ -57,6 +57,25 @@ The annual TBill return is compounded from the monthly T-bill rates from January
 Copyright 2026 Eugene F. Fama and Kenneth R. French
 """
 
+# Fragment of 10_Portfolios_Prior_12_2.csv (2026-10 vintage), columns 3-8
+# left out: the value-weighted section comes first, then the same columns
+# again equal-weighted.
+_MOMENTUM_DECILES_FRAGMENT = """This file was created using the 202610 CRSP database.
+It contains value- and equal-weighted returns for  10 prior-return portfolios.
+
+
+  Value Weight Returns -- Monthly
+,Lo PRIOR,PRIOR 2,PRIOR 9,Hi PRIOR
+202401,  -8.00,  -3.00,   2.00,   4.00
+202402,   1.00,   2.00,   6.00,   9.00
+
+
+  Average Equal Weighted Returns -- Monthly
+,Lo PRIOR,PRIOR 2,PRIOR 9,Hi PRIOR
+202401, -11.00,  -5.00,  -1.00,  -2.00
+202402,   3.00,   4.00,   5.00,   7.00
+"""
+
 _FF3_ROUTE = "/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_CSV.zip"
 _UMD_ROUTE = "/pages/faculty/ken.french/ftp/F-F_Momentum_Factor_CSV.zip"
 
@@ -186,3 +205,41 @@ def test_missing_value_sentinels_are_dropped_not_parsed(tmp_path: Path, sentinel
         series = FrenchDataFetcher(cache_dir=tmp_path).fetch_rf_monthly()
 
     assert list(series.index) == [pd.Timestamp("2024-01-31"), pd.Timestamp("2024-03-31")]
+
+def test_momentum_top_decile_is_the_value_weighted_winners_column(tmp_path: Path) -> None:
+    with respx.mock(base_url="https://mba.tuck.dartmouth.edu") as mock:
+        mock.get("/pages/faculty/ken.french/ftp/10_Portfolios_Prior_12_2_CSV.zip").mock(
+            return_value=httpx.Response(200, content=_make_zip_bytes(_MOMENTUM_DECILES_FRAGMENT))
+        )
+        series = FrenchDataFetcher(cache_dir=tmp_path).fetch_momentum_top_decile_monthly()
+
+    assert series.tolist() == pytest.approx([0.04, 0.09])
+
+
+def test_low_vol_decile_is_the_calmest_tenth_not_the_calmest_fifth(tmp_path: Path) -> None:
+    fragment = """
+  Value Weighted Returns -- Monthly
+,Lo 20,Hi 20,Lo 10,Hi 10
+202401,   1.00,  -5.00,   2.00,  -6.00
+
+  Equal Weighted Returns -- Monthly
+,Lo 20,Hi 20,Lo 10,Hi 10
+202401,   3.00,  -7.00,   4.00,  -8.00
+"""
+    with respx.mock(base_url="https://mba.tuck.dartmouth.edu") as mock:
+        mock.get("/pages/faculty/ken.french/ftp/Portfolios_Formed_on_VAR_CSV.zip").mock(
+            return_value=httpx.Response(200, content=_make_zip_bytes(fragment))
+        )
+        series = FrenchDataFetcher(cache_dir=tmp_path).fetch_low_vol_decile_monthly()
+
+    assert series.tolist() == pytest.approx([0.02])
+
+
+def test_market_return_includes_the_risk_free_rate(tmp_path: Path) -> None:
+    with respx.mock(base_url="https://mba.tuck.dartmouth.edu") as mock:
+        mock.get(_FF3_ROUTE).mock(
+            return_value=httpx.Response(200, content=_make_zip_bytes(_FF3_FRAGMENT))
+        )
+        series = FrenchDataFetcher(cache_dir=tmp_path).fetch_market_monthly()
+
+    assert series.tolist() == pytest.approx([0.0121, 0.0549, 0.0327])

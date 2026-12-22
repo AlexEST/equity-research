@@ -168,6 +168,7 @@ def spy_mix_at_same_volatility(
         daily_total_returns=returns,
         daily_excess_returns=excess,
         daily_portfolio_value=(1.0 + returns).cumprod(),
+        periods_per_year=spy.periods_per_year,
     )
 
 

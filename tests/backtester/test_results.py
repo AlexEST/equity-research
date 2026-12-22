@@ -235,3 +235,14 @@ def test_empty_results_metrics_safe() -> None:
     ):
         assert isinstance(value, float)
         assert value == 0.0
+
+def test_monthly_returns_are_annualised_by_twelve() -> None:
+    month_ends = pd.date_range("2022-01-31", periods=24, freq="ME")
+    monthly = pd.Series([0.02, -0.01] * 12, index=month_ends)
+    r = BacktestResults(
+        daily_total_returns=monthly, daily_excess_returns=monthly, periods_per_year=12.0
+    )
+
+    assert r.annualized_return == pytest.approx((1.02 * 0.99) ** 6 - 1.0)
+    assert r.annualized_volatility == pytest.approx(monthly.std(ddof=1) * 12**0.5)
+    assert r.sharpe_ratio == pytest.approx(monthly.mean() / monthly.std(ddof=1) * 12**0.5)

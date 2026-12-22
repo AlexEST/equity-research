@@ -7,10 +7,13 @@ returns first, then annual returns, separated by blank lines and a
 new header. Values are quoted as **percent** (so ``0.18`` means
 0.18%, not 18%).
 
-This module pulls two monthly series — UMD (momentum) and RF (the
-1-month T-bill return from the 3-factor file) — parses the monthly
-section, converts to decimals, and caches each as its own parquet on
-disk so subsequent runs do not re-download. Months the library marks
+This module pulls a few monthly series — UMD (momentum), RF (the
+1-month T-bill return) and the market from the 3-factor file, and the
+value-weighted top momentum and lowest-volatility deciles — parses the
+monthly section, converts to decimals, and caches each as its own
+parquet on disk so subsequent runs do not re-download. The library is
+built on CRSP, which keeps delisted companies and their final returns,
+so these portfolios have no survivorship bias. Months the library marks
 as missing (``-99.99`` / ``-999``) are dropped, not parsed as returns.
 """
 
@@ -49,6 +52,16 @@ class _MonthlySeries:
 
 _UMD = _MonthlySeries(archive="F-F_Momentum_Factor_CSV.zip", column="Mom", name="umd")
 _RF = _MonthlySeries(archive="F-F_Research_Data_Factors_CSV.zip", column="RF", name="rf")
+_MARKET_EXCESS = _MonthlySeries(
+    archive="F-F_Research_Data_Factors_CSV.zip", column="Mkt-RF", name="mkt_rf"
+)
+# Both portfolio files list the value-weighted section first.
+_MOMENTUM_TOP_DECILE = _MonthlySeries(
+    archive="10_Portfolios_Prior_12_2_CSV.zip", column="Hi PRIOR", name="momentum_top_decile"
+)
+_LOW_VOL_DECILE = _MonthlySeries(
+    archive="Portfolios_Formed_on_VAR_CSV.zip", column="Lo 10", name="low_vol_decile"
+)
 
 
 class FrenchDataFetcher:
@@ -73,6 +86,22 @@ class FrenchDataFetcher:
         """Return the monthly risk-free return (decimal per month, the
         1-month T-bill), indexed by month-end date."""
         return self._fetch_monthly(_RF, force_refresh=force_refresh)
+
+    def fetch_market_monthly(self, *, force_refresh: bool = False) -> pd.Series:
+        """Return the value-weighted return of all US stocks (decimal per
+        month, risk-free rate included), indexed by month-end date."""
+        excess = self._fetch_monthly(_MARKET_EXCESS, force_refresh=force_refresh)
+        return (excess + self.fetch_rf_monthly(force_refresh=force_refresh)).rename("market")
+
+    def fetch_momentum_top_decile_monthly(self, *, force_refresh: bool = False) -> pd.Series:
+        """Return the value-weighted tenth of stocks with the best 12-2
+        month return, re-formed monthly (decimal, gross of costs)."""
+        return self._fetch_monthly(_MOMENTUM_TOP_DECILE, force_refresh=force_refresh)
+
+    def fetch_low_vol_decile_monthly(self, *, force_refresh: bool = False) -> pd.Series:
+        """Return the value-weighted tenth of stocks with the lowest
+        60-day variance, re-formed monthly (decimal, gross of costs)."""
+        return self._fetch_monthly(_LOW_VOL_DECILE, force_refresh=force_refresh)
 
     def _fetch_monthly(self, spec: _MonthlySeries, *, force_refresh: bool) -> pd.Series:
         cache_path = self._cache_dir / spec.cache_file

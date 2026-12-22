@@ -60,3 +60,13 @@ def test_series_on_different_days_are_refused() -> None:
 
     with pytest.raises(ValueError, match="same days"):
         bootstrap_sharpe_difference(market.iloc[1:], market, seed=7)
+
+
+def test_monthly_series_are_annualised_by_twelve() -> None:
+    market = _noise(1, 0.004).iloc[:600]
+
+    found = bootstrap_sharpe_difference(
+        market + 0.003, market, seed=7, periods_per_year=12, block_length=12
+    )
+
+    assert found.difference == pytest.approx(0.003 / market.std() * 12**0.5)
