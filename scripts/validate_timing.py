@@ -175,14 +175,21 @@ def spy_mix_at_same_volatility(
 def judge(strategy: BacktestResults, spy: BacktestResults, cash: pd.Series) -> Verdict:
     if strategy.annualized_return > spy.annualized_return + _FLOAT_NOISE:
         return Verdict.BEATS_RETURN
-    mix = spy_mix_at_same_volatility(strategy, spy, cash)
-    smallest_free_drawdown = max(spy.max_drawdown, mix.max_drawdown)
-    if (
-        strategy.sharpe_ratio >= spy.sharpe_ratio - _FLOAT_NOISE
-        and strategy.max_drawdown > smallest_free_drawdown + _FLOAT_NOISE
-    ):
+    if keeps_sharpe_with_smaller_drawdown(strategy, spy, cash):
         return Verdict.BEATS_RISK_ADJUSTED
     return Verdict.MISSES
+
+
+def keeps_sharpe_with_smaller_drawdown(
+    strategy: BacktestResults, spy: BacktestResults, cash: pd.Series
+) -> bool:
+    """The drawdown must also beat the SPY + T-bill mix, which shrinks it for free."""
+    mix = spy_mix_at_same_volatility(strategy, spy, cash)
+    smallest_free_drawdown = max(spy.max_drawdown, mix.max_drawdown)
+    return (
+        strategy.sharpe_ratio >= spy.sharpe_ratio - _FLOAT_NOISE
+        and strategy.max_drawdown > smallest_free_drawdown + _FLOAT_NOISE
+    )
 
 
 def _evaluate(portfolio: Portfolio, rule_name: str, market: Market) -> Evaluation:
