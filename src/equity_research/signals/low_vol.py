@@ -120,9 +120,9 @@ class LowVol252Prefetched:
     persisted in memory; a per-rebalance call is O(N_securities) array
     access.
 
-    The rolling std uses ``ddof=1``. NaN handling: missing bars (e.g.
-    securities listed mid-window) propagate to NaN in the rolling
-    output; downstream constructors drop NaN scores. We require at
+    The rolling std uses ``ddof=1``. NaN handling: a day without a bar
+    has no return but counts as one of the ``vol_window`` days; the next
+    return spans the gap. Downstream constructors drop NaN scores. We require at
     least :data:`_MIN_RETURNS_REQUIRED` non-NaN observations in the
     window before publishing a score — the rolling-std minimum samples
     setting enforces that.
@@ -141,7 +141,9 @@ class LowVol252Prefetched:
         if self._panel.empty:
             self._vol_panel = pd.DataFrame()
         else:
-            returns = self._panel.pct_change()
+            # A return runs from the security's own previous bar. The panel also
+            # has days on which only others traded (US holidays, mostly).
+            returns = self._panel.ffill().pct_change().where(self._panel.notna())
             self._vol_panel = returns.rolling(
                 window=vol_window,
                 min_periods=min_returns_required,

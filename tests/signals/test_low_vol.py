@@ -172,3 +172,19 @@ def test_leaving_out_other_securities_and_old_years_changes_no_score(tmp_path: P
         pd.testing.assert_series_equal(
             signal(storage=narrowed)(as_of, {1}), signal(storage=storage)(as_of, {1})
         )
+
+
+def test_a_day_without_a_bar_loses_no_return(tmp_path: Path) -> None:
+    """On US holidays the files hold bars of a few other securities only."""
+    storage = PricesStorage(tmp_path / "parquet")
+    as_of = date(2024, 6, 30)
+    # Fewer bars than the window, so both signals use every return there is.
+    bars, _ = _gaussian_walk(as_of=as_of, sigma=0.01, n_days=240, seed=3)
+    holiday = as_of - timedelta(days=100)
+    _seed(storage, security_id=1, bars=[bar for bar in bars if bar[0] != holiday])
+    _seed(storage, security_id=2, bars=bars)
+
+    from_own_bars = LowVol252(storage=storage)(as_of, {1, 2})
+    prefetched = LowVol252Prefetched(storage=storage)(as_of, {1, 2})
+
+    pd.testing.assert_series_equal(prefetched.sort_index(), from_own_bars.sort_index())
