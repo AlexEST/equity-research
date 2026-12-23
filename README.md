@@ -285,7 +285,8 @@ uv run python -m scripts.ingest_eodhd --mode universe
 
 # 2. EODHD: per-ticker daily prices, splits and dividends. The script
 #    iterates the active universe and ingests one ticker at a time.
-uv run python -m scripts.ingest_eodhd --mode prices
+#    (ingest_eodhd --mode prices without --ticker loads a short sample only.)
+uv run python -m scripts.backfill_all_prices
 
 # 3. CIK resolver: link EODHD securities to SEC CIKs by matching against
 #    SEC's company_tickers_exchange.json and an override CSV.
