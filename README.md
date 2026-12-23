@@ -173,6 +173,33 @@ yet evidence of an edge:
 * The period from 2025 was added after the first result was seen, and
   earlier runs had already used those years.
 
+### Can the index return be had with a smaller drawdown?
+
+[results/smaller_drawdown/smaller_drawdown.md](results/smaller_drawdown/smaller_drawdown.md)
+tries five fixed portfolios on the whole US market, daily since 1927 (the
+bond mixes since 1962). The protocol was committed before the first run.
+Goal: the Sharpe of the index with a smaller drawdown than both the index
+and an index + T-bill mix of the same volatility, in each of three periods.
+**No portfolio met it in all three.** Before 2014 nearly all did; from 2014
+on none did. Return a year, max drawdown and Sharpe of the main ones:
+
+| Portfolio | 1927-1993 | 1994-2013 | 2014 to 2026-10 |
+| --- | --- | --- | --- |
+| Index | 9.96%, -83.9%, 0.43 | 9.42%, -54.7%, 0.42 | 13.21%, -34.3%, 0.69 |
+| 90% index, 10% T-bills | 9.46%, -80.3%, 0.43 | 8.93%, -50.4%, 0.42 | 12.18%, -31.2%, 0.69 |
+| 12% volatility target | 9.52%, -58.5%, 0.52 | 8.98%, -34.4%, 0.53 | 9.68%, -21.6%, 0.65 |
+| 16% target, up to 150% | 11.18%, -71.0%, 0.50 | 11.05%, -45.9%, 0.54 | 12.07%, -28.2%, 0.63 |
+
+* T-bills keep the Sharpe for certain, and the return shrinks with the
+  drawdown. Keeping the return as well takes a higher Sharpe than the
+  index has, and no rule here has shown one since 2014.
+* Every interval of the Sharpe difference over the whole history contains
+  zero, so even the early lead may be noise.
+* The closest without borrowing is the half momentum, half low volatility
+  blend of the previous sections. In the library version, month-ends, it
+  returned 12.83% with a -19.4% drawdown from 2014 on, the market 13.20%
+  with -24.8%.
+
 ### What this study deliberately did **not** cover
 
 * No walk-forward / out-of-sample — there is no point doing OOS on a
