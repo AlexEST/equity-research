@@ -127,3 +127,13 @@ def test_portfolio_without_a_decision_before_its_first_day_is_refused() -> None:
 
     with pytest.raises(ValueError, match="no exposure"):
         time_portfolio(returns, too_late, _days(0.0, 0.0), round_trip_bps=10.0)
+
+
+def test_vol_target_borrows_up_to_the_limit_it_is_given() -> None:
+    calm = _alternating_returns(0.0001)
+
+    exposure = vol_target_exposure(
+        calm, _MONTH_ENDS, annual_vol_target=0.12, lookback_days=20, max_exposure=1.5
+    )
+
+    assert exposure.tolist() == pytest.approx([1.5] * len(exposure))

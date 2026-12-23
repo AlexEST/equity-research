@@ -243,3 +243,38 @@ def test_market_return_includes_the_risk_free_rate(tmp_path: Path) -> None:
         series = FrenchDataFetcher(cache_dir=tmp_path).fetch_market_monthly()
 
     assert series.tolist() == pytest.approx([0.0121, 0.0549, 0.0327])
+
+
+def test_daily_market_excess_return_is_dated_by_day_and_cached_apart(tmp_path: Path) -> None:
+    # Real fragment of F-F_Research_Data_Factors_daily.csv (2026-10 vintage).
+    fragment = """This file was created by using the 202610 CRSP database.
+The Tbill return is the simple daily rate that, over the number of trading days
+compounds to 1-month TBill rate.
+
+,Mkt-RF,SMB,HML,RF
+19260701,    0.09,   -0.23,   -0.28,    0.01
+19260702,    0.45,   -0.34,   -0.03,    0.01
+19260706,    0.17,    0.29,   -0.38,    0.01
+
+Copyright 2026 Eugene F. Fama and Kenneth R. French
+"""
+    daily_route = "/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_daily_CSV.zip"
+    with respx.mock(base_url="https://mba.tuck.dartmouth.edu") as mock:
+        mock.get(daily_route).mock(
+            return_value=httpx.Response(200, content=_make_zip_bytes(fragment))
+        )
+        mock.get(_FF3_ROUTE).mock(
+            return_value=httpx.Response(200, content=_make_zip_bytes(_FF3_FRAGMENT))
+        )
+        fetcher = FrenchDataFetcher(cache_dir=tmp_path)
+        daily = fetcher.fetch_market_excess_daily()
+        monthly = fetcher.fetch_market_monthly()
+
+    assert daily.to_dict() == pytest.approx(
+        {
+            pd.Timestamp("1926-07-01"): 0.0009,
+            pd.Timestamp("1926-07-02"): 0.0045,
+            pd.Timestamp("1926-07-06"): 0.0017,
+        }
+    )
+    assert monthly.index[0] == pd.Timestamp("2024-01-31")

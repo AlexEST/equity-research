@@ -8,8 +8,9 @@ fitted here:
   month above its moving average, otherwise out (Faber 2007 uses ten
   month-ends).
 * :func:`vol_target_exposure` — exposure = target / recent volatility,
-  capped at 1.0 so the portfolio never borrows (Moreira & Muir 2017
-  measure volatility over the previous month).
+  capped at 1.0, so that the portfolio never borrows, unless the caller
+  allows more (Moreira & Muir 2017 measure volatility over the previous
+  month).
 
 A rule looks only at returns up to and including its decision day.
 :func:`fill_next_session` moves each decision to the next session's
@@ -57,12 +58,13 @@ def vol_target_exposure(
     *,
     annual_vol_target: float,
     lookback_days: int,
+    max_exposure: float = _FULLY_INVESTED,
 ) -> pd.Series:
     """``annual_vol_target`` over the market's volatility across the last
-    ``lookback_days`` sessions, capped at fully invested."""
+    ``lookback_days`` sessions, capped at ``max_exposure``."""
     recent_vol = market_returns.rolling(lookback_days).std(ddof=1) * sqrt(TRADING_DAYS_PER_YEAR)
     at_month_ends = recent_vol[recent_vol.index.isin(pd.DatetimeIndex(month_ends))].dropna()
-    return (annual_vol_target / at_month_ends).clip(upper=_FULLY_INVESTED).rename("exposure")
+    return (annual_vol_target / at_month_ends).clip(upper=max_exposure).rename("exposure")
 
 
 def fill_next_session(decisions: pd.Series, sessions: pd.DatetimeIndex) -> pd.Series:
@@ -85,7 +87,8 @@ def time_portfolio(
     *,
     round_trip_bps: float,
 ) -> TimedPortfolio:
-    """Hold ``returns`` at the filled exposure and T-bills with the rest.
+    """Hold ``returns`` at the filled exposure and T-bills with the rest
+    (above 1.0 the difference is borrowed at the T-bill rate).
 
     ``fills`` maps a session to the exposure traded at its close, so it
     earns from the following session. Between fills the split drifts.
