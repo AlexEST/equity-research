@@ -57,5 +57,5 @@ not a clean estimate of survivorship bias.
 |---|---|---|---|---|---|
 | US market | - | 13.27% | - | 0.79 | - |
 | Momentum | 12.13% | 14.20% | 0.57 | 0.69 | 0.88 |
-| Low volatility | 10.23% | 12.72% | 0.71 | 0.90 | 0.90 |
-| Half and half | 11.50% | 13.79% | 0.68 | 0.85 | 0.91 |
+| Low volatility | 10.20% | 12.72% | 0.71 | 0.90 | 0.90 |
+| Half and half | 11.49% | 13.79% | 0.68 | 0.85 | 0.91 |

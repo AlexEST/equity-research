@@ -15,25 +15,25 @@ ADV60 >= $5,000,000, mcap >= $1,000,000,000.
 
 **Adding the momentum sleeve helps.** Combined Sharpe of **0.67** is above the low-vol-only baseline of **0.63** by **+0.04**.
 
-* Sleeve-to-sleeve correlation (monthly): **+0.623**.
+* Sleeve-to-sleeve correlation (monthly): **+0.620**.
   Lower correlation drives the diversification benefit; if this is
   close to 1.0 the two sleeves are running similar bets.
-* Combined annualised return: **+12.86%**
+* Combined annualised return: **+12.87%**
   (vs low-vol-only **+10.18%**, momentum-only
   **+14.84%**).
-* Combined max drawdown: **-38.46%**
-  (vs low-vol-only **-39.31%**).
+* Combined max drawdown: **-38.44%**
+  (vs low-vol-only **-39.25%**).
 * Total sleeve-to-sleeve transfer cost over the window:
-  **$307** over
+  **$309** over
   **148** rebalances.
 
 ## Side-by-side (net of all costs)
 
 | Strategy | Total return | Annualised | Vol | Sharpe | Max DD |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Combined 50/50 | +340.76% | +12.86% | 17.85% | 0.67 | -38.46% |
+| Combined 50/50 | +340.89% | +12.87% | 17.84% | 0.67 | -38.44% |
 | Momentum 12-1 LO | +444.62% | +14.84% | 25.35% | 0.60 | -38.78% |
-| Low Vol 252 LO | +227.72% | +10.18% | 14.08% | 0.63 | -39.31% |
+| Low Vol 252 LO | +227.77% | +10.18% | 14.10% | 0.63 | -39.25% |
 | SPY | +396.45% | +13.88% | 17.25% | 0.74 | -33.72% |
 | MTUM | +486.16% | +15.43% | 20.01% | 0.73 | -34.08% |
 | USMV | +235.88% | +10.33% | 13.97% | 0.65 | -33.10% |
@@ -53,9 +53,9 @@ ADV60 >= $5,000,000, mcap >= $1,000,000,000.
 
 | Strategy | Beta | Monthly alpha | Annualised alpha | Alpha t-stat | Annualised CI (95%) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Combined 50/50 | +0.930 | -0.0000 | -0.00% | -0.00 | [-4.04%, +4.04%] |
+| Combined 50/50 | +0.929 | +0.0000 | +0.01% | +0.01 | [-4.03%, +4.05%] |
 | Momentum sleeve (LO) | +1.202 | -0.0004 | -0.51% | -0.15 | [-7.37%, +6.35%] |
-| Low-vol sleeve (LO) | +0.658 | +0.0004 | +0.53% | +0.23 | [-3.90%, +4.95%] |
+| Low-vol sleeve (LO) | +0.655 | +0.0005 | +0.56% | +0.25 | [-3.88%, +4.99%] |
 
 **Significance read:** an alpha t-stat with absolute value above 2
 clears the conventional bar for "alpha is distinguishable from zero
@@ -87,7 +87,7 @@ explicit transaction costs (and would pay tax drag and tracking
 costs that the ETF wrapper absorbs).
 
 The book-level monthly correlation between the two sleeves
-(**+0.623**) is the load-bearing diversification number.
+(**+0.620**) is the load-bearing diversification number.
 Low correlation means the combined book's volatility falls below
 the simple average of the two sleeves' vols (true diversification);
 high correlation means the two are essentially running the same

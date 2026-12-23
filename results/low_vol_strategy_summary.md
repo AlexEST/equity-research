@@ -9,18 +9,18 @@
 
 | Metric | Long-only top decile | Long-short top/bottom decile | SPY |
 | --- | ---: | ---: | ---: |
-| Total return | +194.73% | -51.16% | +288.81% |
-| Annualised return | +10.42% | -6.36% | +13.16% |
-| Annualised vol | 14.32% | 27.64% | - |
+| Total return | +193.96% | -51.83% | +288.81% |
+| Annualised return | +10.39% | -6.48% | +13.16% |
+| Annualised vol | 14.34% | 27.63% | - |
 | Sharpe ratio | 0.66 | -0.16 | - |
-| Sortino ratio | 0.73 | -0.23 | - |
-| Max drawdown | -39.30% | -76.46% | - |
-| Calmar ratio | 0.27 | -0.08 | - |
-| Avg annual turnover | 273.47% | 738.86% | - |
-| Total costs (USD) | 7,156 | 17,688 | - |
-| Market beta vs SPY | +0.709 | -0.895 | - |
+| Sortino ratio | 0.73 | -0.24 | - |
+| Max drawdown | -39.24% | -76.62% | - |
+| Calmar ratio | 0.26 | -0.08 | - |
+| Avg annual turnover | 276.85% | 739.37% | - |
+| Total costs (USD) | 7,226 | 17,727 | - |
+| Market beta vs SPY | +0.707 | -0.898 | - |
 | Monthly alpha vs SPY | +0.0006 | +0.0049 | - |
-| Alpha t-stat | +0.30 | +0.91 | - |
+| Alpha t-stat | +0.31 | +0.90 | - |
 
 ## Beta vs alpha decomposition (long-only)
 
@@ -29,10 +29,10 @@ CAPM regression on monthly returns: ``long_only_excess = alpha + beta * SPY_exce
 | Source | Annualised contribution |
 | --- | ---: |
 | Risk-free rate (mean) | +1.52% |
-| Beta x premium (+0.71 x +11.64%) | +8.25% |
-| **Beta-driven total (+0.71 beta)** | **+9.78%** |
-| Alpha (residual) | +0.64% |
-| Long-only realised annualised return | +10.42% |
+| Beta x premium (+0.71 x +11.64%) | +8.22% |
+| **Beta-driven total (+0.71 beta)** | **+9.75%** |
+| Alpha (residual) | +0.65% |
+| Long-only realised annualised return | +10.39% |
 
 Interpretation: roughly **94%** of the long-only
 headline came from market beta (the strategy is +0.71-beta
@@ -41,7 +41,7 @@ component.
 
 The long-short variant earns its return from pure factor exposure
 (market beta is ~-0.90 by construction). Its
-annualised return of **-6.36%** is therefore a much closer
+annualised return of **-6.48%** is therefore a much closer
 read on the standalone alpha the momentum signal can capture, net
 of the spread + 50 bps annual borrow drag on the short leg.
 
@@ -53,7 +53,7 @@ of the spread + 50 bps annual borrow drag on the short leg.
 
 * Long-short Sharpe (net of costs): **-0.16**
 * Long-short raw corr with UMD: **+nan**
-* Long-short annualised return: **-6.36%**
+* Long-short annualised return: **-6.48%**
 * Long-only residual corr with UMD: **+nan**
 
 ### 2. How much of long-only outperformance came from beta vs alpha?
@@ -61,7 +61,7 @@ of the spread + 50 bps annual borrow drag on the short leg.
 The CAPM decomposition above attributes **94%** of
 the long-only return to market beta (loading of +0.71 on
 SPY excess) and **6%** to residual alpha. The
-long-short realisation of **-6.36% annualised** is an
+long-short realisation of **-6.48% annualised** is an
 independent read on roughly the same alpha component, with a
 different cost profile (gross 200%, full short borrow charge).
 
@@ -74,11 +74,11 @@ exposure** the rest of the book already carries. The long-short
 variant fits that role:
 
 * Net market exposure ~0 by construction.
-* Annualised vol **27.64%** vs long-only
-  **14.32%** — meaningfully lower drawdown risk
+* Annualised vol **27.63%** vs long-only
+  **14.34%** — meaningfully lower drawdown risk
   in a portfolio context.
-* Max drawdown **-76.46%** vs long-only
-  **-39.30%**.
+* Max drawdown **-76.62%** vs long-only
+  **-39.24%**.
 * Headline Sharpe **-0.16** is generally lower than
   long-only **0.66** because the long-only number
   banks the equity risk premium SPY itself collected over this

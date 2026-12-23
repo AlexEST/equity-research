@@ -94,8 +94,8 @@ document with all numbers and CIs is at
 | --- | ---: | ---: | ---: | --- |
 | Momentum LO top-1000 | 0.54 | +12.45% | **-0.42** | [-8.83%, +5.73%] |
 | Momentum LO top-200  | 0.56 | +13.01% | **+0.07** | [-6.32%, +6.78%] |
-| Low-Vol LO top-1000  | 0.65 | +10.38% | **+0.29** | [-3.69%, +4.96%] |
-| Combined 50/50       | 0.62 | +11.50% | **-0.31** | [-4.90%, +3.55%] |
+| Low-Vol LO top-1000  | 0.65 | +10.35% | **+0.29** | [-3.68%, +4.96%] |
+| Combined 50/50       | 0.61 | +11.49% | **-0.31** | [-4.89%, +3.54%] |
 | **SPY (buy-hold)**   | **0.72** | +13.16% | — | — |
 | MTUM (buy-hold)      | 0.66 | +13.39% | — | — |
 | USMV (buy-hold)      | 0.69 | +10.89% | — | — |
@@ -154,19 +154,19 @@ Tiered costs, SPY on the same days:
 | Period | Portfolio | Annualised | Sharpe | Max DD |
 | --- | --- | ---: | ---: | ---: |
 | 2014-01-31 to 2024 | SPY | 13.47% | 0.73 | -33.7% |
-| | Blend, cap weights | 14.51% | 0.76 | -31.6% |
-| | Blend, equal weights | 11.50% | 0.62 | -38.5% |
+| | Blend, cap weights | 14.63% | 0.77 | -31.5% |
+| | Blend, equal weights | 11.49% | 0.61 | -38.4% |
 | 2025 to 2026-05-08 | SPY | 19.99% | 0.87 | -18.8% |
-| | Blend, cap weights | 27.63% | 1.14 | -18.2% |
-| | Blend, equal weights | 24.56% | 1.08 | -16.9% |
+| | Blend, cap weights | 27.34% | 1.13 | -18.2% |
+| | Blend, equal weights | 24.70% | 1.08 | -16.9% |
 
 It met the goal (a higher return than SPY) in both periods. That is not
 yet evidence of an edge:
 
-* Both intervals of the Sharpe difference contain zero: +0.03
-  [-0.24, +0.27] and +0.27 [-0.76, +1.01].
-* It was ahead of SPY in 6 of 13 calendar years. Without April 2026 the
-  lead since 2025 shrinks from 7.6 to 2.5 points a year.
+* Both intervals of the Sharpe difference contain zero: +0.04
+  [-0.23, +0.27] and +0.25 [-0.78, +1.01].
+* It was ahead of SPY in 6 of 13 calendar years. Without April 2026 it
+  returned 14.46% a year since 2025, SPY 12.17%.
 * The library's version, which includes delisted companies, led the
   market by 0.5 points a year in 2014-2024 and trailed it from 2025 on
   (9.73% against 17.63%).
