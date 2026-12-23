@@ -3,9 +3,10 @@
 The backtester computes excess returns by subtracting a per-trading-
 day risk-free rate from the portfolio's daily total returns. The
 exact source is pluggable: tests use :class:`FlatRateProvider` to
-keep the suite hermetic; production runs use :class:`FredRateProvider`
-to pull the 3-month T-bill (FRED series ``DGS3MO``) with an on-disk
-CSV cache.
+keep the suite hermetic; the validation scripts use
+:class:`MonthlyRateProvider` over the Ken French monthly RF;
+:class:`FredRateProvider` pulls the 3-month T-bill (FRED series
+``DGS3MO``) with an on-disk CSV cache when a key is configured.
 
 FRED rationale: the user spec (2026-05-09) explicitly calls for
 3-month T-bill as the proxy. Cache is local so the backtester does
@@ -34,6 +35,7 @@ from equity_research.logging import get_logger
 _log = get_logger(__name__)
 
 TRADING_DAYS_PER_YEAR = 252.0
+_MONTHS_PER_YEAR = 12.0
 DEFAULT_FRED_SERIES = "DGS3MO"
 _PERCENT_TO_DECIMAL = 100.0
 
@@ -142,24 +144,67 @@ class FredRateProvider:
         return combined[~combined.index.duplicated(keep="last")].sort_index()
 
 
+class MonthlyRateProvider:
+    """Risk-free rate from a series of monthly returns.
+
+    Built for the Ken French ``RF`` series (1-month T-bill return per
+    month, decimal, indexed by month-end) — the RF the validation
+    scripts use since 2026-12-18, chosen over FRED because it needs no
+    API key and matches the factor files it is compared against.
+
+    ``get_rates`` gives every calendar day its month's return x 12, so
+    the engine's per-trading-day split (annual / 252) adds back up to
+    about that month's return. ``monthly_on`` serves the same numbers
+    to monthly regressions. Both refuse a month the series lacks
+    rather than filling it.
+    """
+
+    def __init__(self, monthly_returns: pd.Series) -> None:
+        by_month = monthly_returns.astype("float64").copy()
+        by_month.index = pd.DatetimeIndex(by_month.index).to_period("M")
+        self._by_month = by_month
+
+    def get_rates(self, start: date, end: date) -> pd.Series:
+        days = pd.date_range(start, end, freq="D")
+        monthly = self._lookup(days.to_period("M"))
+        return pd.Series(
+            monthly.to_numpy() * _MONTHS_PER_YEAR, index=days, dtype="float64", name="rf_annual"
+        )
+
+    def monthly_on(self, month_ends: pd.DatetimeIndex) -> pd.Series:
+        monthly = self._lookup(month_ends.to_period("M"))
+        return pd.Series(monthly.to_numpy(), index=month_ends, dtype="float64", name="rf_monthly")
+
+    def _lookup(self, months: pd.PeriodIndex) -> pd.Series:
+        found = self._by_month.reindex(months)
+        missing = sorted({str(m) for m, v in zip(months, found, strict=True) if pd.isna(v)})
+        if missing:
+            raise ValueError(f"no monthly risk-free rate for {', '.join(missing)}")
+        return found
+
+
 def to_daily_rate(annual_rate: float) -> float:
     """Annual rate (decimal) -> per-trading-day rate."""
     return annual_rate / TRADING_DAYS_PER_YEAR
+
+
+def daily_rates(rf_annual: pd.Series, index: pd.Index) -> pd.Series:
+    """Per-trading-day risk-free rate on ``index``.
+
+    ``rf_annual`` is the annual-rate Series produced by a provider;
+    we forward-fill onto ``index`` so a calendar-day index matches a
+    trading-day index without gaps, then convert each annual rate to
+    a per-trading-day rate.
+    """
+    return (rf_annual.reindex(index, method="ffill") / TRADING_DAYS_PER_YEAR).rename("rf_daily")
 
 
 def daily_excess_returns(
     returns: pd.Series,
     rf_annual: pd.Series,
 ) -> pd.Series:
-    """Subtract the daily-aligned risk-free overlay from ``returns``.
-
-    ``rf_annual`` is the annual-rate Series produced by a provider;
-    we forward-fill onto ``returns.index`` so a calendar-day index
-    matches a trading-day index without gaps, then convert each
-    annual rate to a per-trading-day rate before subtracting.
-    """
-    rf_aligned = rf_annual.reindex(returns.index, method="ffill") / TRADING_DAYS_PER_YEAR
-    return (returns - rf_aligned).rename("excess_return")
+    """Subtract the daily-aligned risk-free overlay from ``returns``."""
+    return (returns - daily_rates(rf_annual, returns.index)).rename("excess_return")
 
 
 __all__ = [
@@ -167,7 +212,9 @@ __all__ = [
     "TRADING_DAYS_PER_YEAR",
     "FlatRateProvider",
     "FredRateProvider",
+    "MonthlyRateProvider",
     "RiskFreeRateProvider",
     "daily_excess_returns",
+    "daily_rates",
     "to_daily_rate",
 ]

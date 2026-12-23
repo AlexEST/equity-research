@@ -7,9 +7,11 @@ cost drag explicitly and run sensitivity on the bps knob.
 
 Cost components (per period, per call):
 
-* **spread_impact** — round-trip bps applied to one-sided turnover.
-  Turnover = sum of |new_weight - old_weight| (so a 5% rebalance is
-  5% of value traded, **not** 10%).
+* **spread_impact** — half the round-trip bps on every unit of traded
+  notional ``sum(|new_weight - old_weight|)``. That sum counts the buy
+  and the sell of a swap separately (selling 5% of A to buy 5% of B
+  trades 10% of value), so opening a position and later closing it
+  pays exactly one round trip.
 * **commission** — per-share commission with a per-trade floor and a
   per-trade cap as a percentage of trade value (defaults match IB
   Pro retail: $0.0035 / share, $0.35 minimum, 1% of value cap).
@@ -42,6 +44,17 @@ _log = get_logger(__name__)
 _BPS_PER_UNIT = 10_000.0
 _TRADING_DAYS_PER_YEAR = 252.0
 _PCT_PER_UNIT = 100.0
+_TRADES_PER_ROUND_TRIP = 2.0
+
+
+def one_way_rate(bps_round_trip: float) -> float:
+    """Fraction of traded notional paid on a single buy or sell.
+
+    Traded notional ``sum(|new - old|)`` counts the buy and the sell of
+    a round trip separately, so each of them pays half the round-trip
+    rate; together they pay it once.
+    """
+    return bps_round_trip / _TRADES_PER_ROUND_TRIP / _BPS_PER_UNIT
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,9 +127,8 @@ class TransactionCostModel:
     # ----- internals -----
 
     def _spread_impact(self, changes: pd.Series, *, portfolio_value: float) -> float:
-        turnover = float(changes.abs().sum())
-        rate = self._cfg.cost_bps_round_trip / _BPS_PER_UNIT
-        return turnover * portfolio_value * rate
+        traded_notional = float(changes.abs().sum())
+        return traded_notional * portfolio_value * one_way_rate(self._cfg.cost_bps_round_trip)
 
     def _borrow(
         self,
@@ -207,9 +219,9 @@ def _default_mcap_tiers() -> tuple[MCapBpsTier, ...]:
     """Conservative-retail-broker tier table per user spec 2026-05-14.
 
     Higher mcap = lower spread. Half-spread numbers from the spec
-    are doubled here because the engine's spread cost is a
-    **round-trip** number (one-sided turnover times the round-trip
-    rate).
+    are doubled here because tiers are quoted as **round-trip**
+    numbers; each individual buy or sell pays half of it (see
+    :func:`one_way_rate`).
     """
     return (
         MCapBpsTier(min_mcap_usd=50_000_000_000.0, bps_round_trip=6.0),   # > $50B
@@ -242,9 +254,10 @@ class MCapTieredCostModel:
     """Variable-bps spread by issuer market cap.
 
     The spread component is the sum across traded positions of
-    ``|delta_weight| * portfolio_value * bps_for(security_id) / 10_000``
-    where ``bps_for`` consults the mcap lookup and assigns the bps
-    rate of the tier the security falls into on the rebalance date.
+    ``|delta_weight| * portfolio_value * bps_for(security_id) / 2 / 10_000``
+    where ``bps_for`` consults the mcap lookup and assigns the
+    round-trip bps rate of the tier the security falls into on the
+    rebalance date (halved because each trade is one side of a trip).
 
     Commission and borrow components are identical to
     :class:`TransactionCostModel` — they don't depend on mcap.
@@ -348,9 +361,7 @@ class MCapTieredCostModel:
             if change_f == 0.0:
                 continue
             mcap = mcap_by_id.get(int(sid))
-            bps = self._bps_for(mcap)
-            rate = bps / _BPS_PER_UNIT
-            total += abs(change_f) * portfolio_value * rate
+            total += abs(change_f) * portfolio_value * one_way_rate(self._bps_for(mcap))
         return total
 
     def _borrow(

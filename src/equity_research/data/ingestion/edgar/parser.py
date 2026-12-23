@@ -15,9 +15,10 @@ What we keep and what we drop:
   ``40-F`` are kept. 8-Ks occasionally republish facts but the dating is
   noisier; we accept the small loss of recall to keep the bitemporal
   invariants clean.
-* Only us-gaap concepts present in the curated catalog
+* Only concepts present in the curated catalog
   (:data:`metrics.CORE_METRICS_BY_CONCEPT`) are emitted. Other concepts
-  are silently ignored — adding them is a catalog-only change.
+  are silently ignored — adding them is a catalog-only change. A catalog
+  metric can also skip forms where its value would mislead.
 * Only the unit declared on the catalog metric is consumed. If a fact's
   unit doesn't match (e.g. ``USD/shares`` vs the catalog's ``USD``), it
   is logged at WARNING and skipped.
@@ -114,7 +115,7 @@ def parse_company_facts(payload: dict[str, Any]) -> Iterator[ParsedFact]:
 
     The companyfacts shape is::
 
-        {"facts": {"us-gaap": {"<Concept>": {"units": {"<Unit>": [obs, ...]}}}}}
+        {"facts": {"<taxonomy>": {"<Concept>": {"units": {"<Unit>": [obs, ...]}}}}}
 
     where each ``obs`` is::
 
@@ -124,13 +125,14 @@ def parse_company_facts(payload: dict[str, Any]) -> Iterator[ParsedFact]:
     The function is a generator so the caller can stream large payloads
     (Apple's full file is ~5 MB) without buffering all observations.
     """
-    facts = (payload.get("facts") or {}).get("us-gaap") or {}
-    for concept, concept_payload in facts.items():
-        metric = CORE_METRICS_BY_CONCEPT.get(concept)
-        if metric is None:
+    taxonomies = payload.get("facts") or {}
+    for concept, metric in CORE_METRICS_BY_CONCEPT.items():
+        taxonomy, name = concept.split(":", 1)
+        concept_payload = (taxonomies.get(taxonomy) or {}).get(name)
+        if concept_payload is None:
             continue
 
-        units = (concept_payload or {}).get("units") or {}
+        units = concept_payload.get("units") or {}
         observations = units.get(metric.unit)
         if not observations:
             # The issuer reports this concept under a different unit, or not
@@ -151,7 +153,7 @@ def _iter_observations(
 ) -> Iterator[ParsedFact]:
     for obs in observations:
         form = str(obs.get("form") or "")
-        if form not in _KEPT_FORMS:
+        if form not in _KEPT_FORMS or form in metric.skipped_forms:
             continue
 
         end_raw = obs.get("end")

@@ -1,9 +1,11 @@
 """Decile-cut portfolio constructors.
 
-Two implementations:
+Three implementations:
 
 * :class:`LongOnlyDecile` — equal-weight the top decile by signal.
   ``gross_exposure = 1.0``, ``net_exposure = 1.0``.
+* :class:`CapWeightedLongOnlyDecile` — the same picks, weighted by
+  market cap. Same exposures.
 * :class:`LongShortDecile` — equal-weight long the top decile and
   short the bottom decile. ``gross_exposure = 2.0``, ``net_exposure
   = 0.0``.
@@ -22,6 +24,10 @@ same inputs produces the same picks.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date
+from typing import override
+
 import pandas as pd
 
 from equity_research.logging import get_logger
@@ -31,6 +37,8 @@ _log = get_logger(__name__)
 
 DEFAULT_MIN_UNIVERSE_SIZE = 50
 _DECILE_DENOMINATOR = 10
+
+MarketCaps = Callable[[date, Sequence[int]], Mapping[int, float]]
 
 
 def _decile_size(n: int) -> int:
@@ -63,7 +71,8 @@ class LongOnlyDecile(PortfolioConstructor):
     def net_exposure(self) -> float:
         return 1.0
 
-    def construct(self, signal: pd.Series) -> pd.Series:
+    @override
+    def construct(self, signal: pd.Series, *, as_of: date) -> pd.Series:
         clean = signal.dropna()
         n = len(clean)
         decile = _decile_size(n)
@@ -81,6 +90,49 @@ class LongOnlyDecile(PortfolioConstructor):
         return pd.Series(weight, index=top, dtype="float64").sort_index()
 
 
+class CapWeightedLongOnlyDecile(PortfolioConstructor):
+    """The picks of :class:`LongOnlyDecile`, weighted by market cap.
+
+    ``market_caps`` gives the whole issuer's cap for each of its share
+    classes, so it is divided by the number of classes in the universe:
+    GOOG and GOOGL together weigh what Alphabet is worth.
+    """
+
+    def __init__(
+        self,
+        *,
+        market_caps: MarketCaps,
+        issuer_by_id: Mapping[int, str],
+        min_universe_size: int = DEFAULT_MIN_UNIVERSE_SIZE,
+    ) -> None:
+        self._market_caps = market_caps
+        self._issuer_by_id = issuer_by_id
+        self._picks = LongOnlyDecile(min_universe_size=min_universe_size)
+
+    @property
+    def gross_exposure(self) -> float:
+        return self._picks.gross_exposure
+
+    @property
+    def net_exposure(self) -> float:
+        return self._picks.net_exposure
+
+    @override
+    def construct(self, signal: pd.Series, *, as_of: date) -> pd.Series:
+        picks = self._picks.construct(signal, as_of=as_of).index
+        if picks.empty:
+            return pd.Series(dtype="float64")
+
+        caps = pd.Series(self._market_caps(as_of, picks.tolist()), dtype="float64").reindex(picks)
+        if caps.isna().any():
+            raise ValueError(f"no market cap on {as_of} for {picks[caps.isna()].tolist()}")
+
+        issuers = signal.dropna().index.map(self._issuer_by_id)
+        classes_per_issuer = issuers.value_counts()
+        own_caps = caps / picks.map(self._issuer_by_id).map(classes_per_issuer)
+        return (own_caps / own_caps.sum()).sort_index()
+
+
 class LongShortDecile(PortfolioConstructor):
     """Equal-weight long the top decile and short the bottom decile."""
 
@@ -95,7 +147,8 @@ class LongShortDecile(PortfolioConstructor):
     def net_exposure(self) -> float:
         return 0.0
 
-    def construct(self, signal: pd.Series) -> pd.Series:
+    @override
+    def construct(self, signal: pd.Series, *, as_of: date) -> pd.Series:
         clean = signal.dropna()
         n = len(clean)
         decile = _decile_size(n)
@@ -123,6 +176,7 @@ class LongShortDecile(PortfolioConstructor):
 
 __all__ = [
     "DEFAULT_MIN_UNIVERSE_SIZE",
+    "CapWeightedLongOnlyDecile",
     "LongOnlyDecile",
     "LongShortDecile",
 ]

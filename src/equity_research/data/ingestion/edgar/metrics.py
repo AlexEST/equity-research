@@ -1,9 +1,9 @@
 """Curated catalog of fundamental metrics seeded into ``metric_definitions``.
 
-A "core-15" cut covering the inputs needed for the canonical value, quality,
-and profitability factors. Future steps add to this list rather than rebuild
-it; the seed migration is idempotent (``ON CONFLICT (name) DO NOTHING``) so
-re-running is safe.
+A curated cut covering the inputs needed for the canonical value, quality,
+and profitability factors, plus the places a filing states its share count.
+Future steps add to this list rather than rebuild it; the seed migrations are
+idempotent (``ON CONFLICT (name) DO NOTHING``) so re-running is safe.
 
 Why these specific concepts:
 
@@ -15,8 +15,12 @@ Why these specific concepts:
   ``CommonStockSharesOutstanding``.
 * Cash flow: ``NetCashProvidedByUsedInOperatingActivities``,
   ``PaymentsToAcquirePropertyPlantAndEquipment`` (capex proxy).
+* Share count beyond the balance sheet: ``dei:EntityCommonStockSharesOutstanding``
+  (cover page) and ``WeightedAverageNumberOfSharesOutstandingBasic``. About a
+  quarter of issuers never tag ``CommonStockSharesOutstanding``; which number
+  wins is decided in :mod:`equity_research.data.access.share_counts`.
 
-Concept names are case-sensitive and must match SEC's us-gaap taxonomy
+Concept names are case-sensitive and must match SEC's taxonomies
 literally — that is what EDGAR's company-facts JSON keys on. Some issuers
 use ``RevenueFromContractWithCustomerExcludingAssessedTax`` instead of
 ``Revenues``; that is left for a follow-up "metric aliasing" pass and is
@@ -39,9 +43,8 @@ class CoreMetric:
     for the unique constraint in ``metric_definitions.name``."""
 
     source_concept: str
-    """SEC us-gaap concept (e.g. ``us-gaap:Revenues``). The ``us-gaap:``
-    prefix is stripped when querying companyfacts, but stored verbatim
-    here for provenance."""
+    """SEC concept with its taxonomy (e.g. ``us-gaap:Revenues``,
+    ``dei:EntityCommonStockSharesOutstanding``)."""
 
     period_type: PeriodType
     """``instant`` for stock variables (balance-sheet items, share count);
@@ -55,6 +58,14 @@ class CoreMetric:
     against the unit key in companyfacts; mismatches are logged and skipped."""
 
     description: str
+
+    skipped_forms: frozenset[str] = frozenset()
+    """Forms whose value would mislead for this metric."""
+
+
+# A 20-F counts ordinary shares, while the US-listed price is per ADS.
+# Without the ADS ratio, count x price misstates market cap.
+_ADS_FORMS = frozenset({"20-F", "20-F/A"})
 
 
 # Order matches the docstring grouping above; the seed migration inserts in
@@ -184,15 +195,30 @@ CORE_METRICS: tuple[CoreMetric, ...] = (
         unit="USD",
         description="Cash outflow for property, plant, and equipment (capex proxy).",
     ),
+    # ---- share count, other places ----
+    CoreMetric(
+        name="shares_outstanding_cover",
+        source_concept="dei:EntityCommonStockSharesOutstanding",
+        period_type=PeriodType.instant,
+        statement=Statement.metadata,
+        unit="shares",
+        description="Common shares outstanding stated on the filing's cover page.",
+        skipped_forms=_ADS_FORMS,
+    ),
+    CoreMetric(
+        name="weighted_shares_basic",
+        source_concept="us-gaap:WeightedAverageNumberOfSharesOutstandingBasic",
+        period_type=PeriodType.duration,
+        statement=Statement.income,
+        unit="shares",
+        description="Weighted average basic shares over the period.",
+        skipped_forms=_ADS_FORMS,
+    ),
 )
 
 
-# Reverse lookup: bare us-gaap concept (no ``us-gaap:`` prefix) → CoreMetric.
-# The companyfacts JSON keys concepts under ``facts['us-gaap']`` without the
-# prefix, so this is the form the parser actually compares against.
-CORE_METRICS_BY_CONCEPT: dict[str, CoreMetric] = {
-    m.source_concept.split(":", 1)[-1]: m for m in CORE_METRICS
-}
+# Reverse lookup: ``taxonomy:Concept`` → CoreMetric.
+CORE_METRICS_BY_CONCEPT: dict[str, CoreMetric] = {m.source_concept: m for m in CORE_METRICS}
 
 
 __all__ = ["CORE_METRICS", "CORE_METRICS_BY_CONCEPT", "CoreMetric"]

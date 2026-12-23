@@ -1,25 +1,32 @@
 # equity-research
 
 Personal systematic equity factor research platform for cross-sectional
-US equity strategies. PIT-correct bitemporal data layer, survivorship-
-free universe, EDGAR-sourced fundamentals, and an explicit-cost
-backtester. Built single-user, research-grade.
+US equity strategies. PIT-correct bitemporal data layer, EDGAR-sourced
+fundamentals, and an explicit-cost backtester. Built single-user,
+research-grade.
 
 **Status:** platform complete (data layer + backtester + walk-forward
 + reporting); first research cycle is closed — see
 [Research findings](#research-findings) below for the honest summary.
 
+> **Known limit: survivorship bias.** The database lists 16,319 delisted
+> securities, but holds no prices for them. Every backtest on our own data
+> covers only the 6,684 securities that were still listed when the prices
+> were loaded, so long-only results are, if anything, too flattering. The
+> Ken French library, which includes delisted companies, serves as the
+> [cross-check](#do-the-ideas-hold-once-delisted-companies-are-counted).
+
 > **Not** a fund product. Priority: data integrity (point-in-time
-> correctness, survivorship-bias-free, realistic costs) over feature
-> breadth. A clean negative result is treated as a successful research
-> output, not a problem to engineer around.
+> correctness, realistic costs) over feature breadth. A clean negative
+> result is treated as a successful research output, not a problem to
+> engineer around.
 
 ## Design principles
 
 - **Data integrity > feature richness.** Better to support fewer factors correctly than many with hidden bugs.
 - **Bitemporal storage.** Every fact has both an effective date (when it applies to) and a knowable date (when it was first available). Fundamentals use SEC filing dates, not period-end dates.
 - **As-reported by default.** Restatements are kept but not used in backtests unless explicitly requested.
-- **No look-ahead, no survivorship bias** at the data layer, enforced by point-in-time query APIs.
+- **No look-ahead** at the data layer, enforced by point-in-time query APIs. Survivorship bias is not solved; see the known limit above.
 
 ## Build order
 
@@ -31,7 +38,7 @@ tests and a brief design doc.
 | 1 | Project bootstrap (tooling, package skeleton, logging/config) | done |
 | 2 | PostgreSQL schema + migrations (bitemporal fundamentals, securities, corporate actions, universe membership) | done |
 | 3 | SEC EDGAR fundamentals ingestion (rate-limited, point-in-time) | done |
-| 4 | EODHD daily prices + corporate actions + survivorship-free universe + sanity reports | done |
+| 4 | EODHD security list (active + delisted), daily prices + corporate actions (active only), sanity reports | done |
 | 5a | Universe construction (criteria + optional top-N + Russell-style buffer band) | done |
 | 5b | Rebalance scheduling (NYSE calendar; daily/weekly/monthly/quarterly) | done |
 | 5c-i | Portfolio constructors (LongOnlyDecile, LongShortDecile) | done |
@@ -66,8 +73,8 @@ document with all numbers and CIs is at
   [results/delta_top1000_vs_full_universe.md](results/delta_top1000_vs_full_universe.md)).
 * **Universe:** top-1000 by market cap, $1B mcap floor, $5M ADV60
   floor, $5 price floor, listing-days ≥ 252, common stock on NYSE
-  / NASDAQ / AMEX, 10% Russell-style buffer band. Market cap from
-  EDGAR ``shares_outstanding * raw close at t-1``. Also separately
+  / NASDAQ / AMEX, 10% Russell-style buffer band. Market cap is
+  the EDGAR share count (cover page first) times the raw close at t-1. Also separately
   tested on the top-200 segment.
 * **Cost models:** two — flat 10 bps round-trip, and tiered
   6 / 10 / 20 / 30 bps for the >$50B / $10B-$50B / $2B-$10B /
@@ -85,26 +92,36 @@ document with all numbers and CIs is at
 | Low-Vol 252 LO | Top-decile by ``-stdev(252-day daily returns)``. Equal weight. |
 | Low-Vol 252 LS | Top-decile long, bottom-decile short. |
 | Combined 50/50 | Two LO sleeves with monthly 50/50 capital reset and sleeve-transfer cost. |
+| Combined 50/50, cap weights | The same two sleeves, each weighted by market cap. |
 | Momentum LO top-200 | Same as momentum LO but restricted to the top-200 by mcap, to test whether a flat-cost assumption was masking a large-cap edge. |
 
 ### Result
 
 | Variant (tiered costs) | Sharpe | Annualised | Alpha t-stat vs SPY | Ann. alpha 95% CI |
 | --- | ---: | ---: | ---: | --- |
-| Momentum LO top-1000 | 0.52 | +13.93% | **-0.13** | [-9.89%, +8.63%] |
-| Momentum LO top-200  | 0.52 | +13.84% | **-0.03** | [-9.01%, +8.72%] |
-| Low-Vol LO top-1000  | 0.55 | +10.42% | **-0.20** | [-5.88%, +4.81%] |
-| Combined 50/50       | 0.55 | +12.20% | **-0.33** | [-6.49%, +4.62%] |
-| **SPY (buy-hold)**   | **0.66** | +13.16% | — | — |
-| MTUM (buy-hold)      | 0.61 | +13.39% | — | — |
-| USMV (buy-hold)      | 0.62 | +10.89% | — | — |
+| Momentum LO top-1000 | 0.54 | +12.45% | **-0.42** | [-8.83%, +5.73%] |
+| Momentum LO top-200  | 0.56 | +13.01% | **+0.07** | [-6.32%, +6.78%] |
+| Low-Vol LO top-1000  | 0.65 | +10.35% | **+0.29** | [-3.68%, +4.96%] |
+| Combined 50/50       | 0.61 | +11.49% | **-0.31** | [-4.89%, +3.54%] |
+| **SPY (buy-hold)**   | **0.72** | +13.16% | — | — |
+| MTUM (buy-hold)      | 0.66 | +13.39% | — | — |
+| USMV (buy-hold)      | 0.69 | +10.89% | — | — |
 
-Every in-house variant produces an alpha t-stat with absolute value
-**below 0.35** — an order of magnitude under the conventional |t| > 2
-bar for "alpha distinguishable from zero on this sample". Every 95%
-CI on annualised alpha includes zero. SPY's Sharpe (0.66) beats every
-in-house variant. MTUM and USMV at ~0.61-0.62 Sharpe also beat every
-tiered-cost in-house variant.
+Every in-house variant in this table produces an alpha t-stat with
+absolute value **below 0.45**, far under the conventional |t| > 2 bar
+for "alpha distinguishable from zero on this sample". Every 95% CI on
+annualised alpha includes zero. SPY (Sharpe 0.72), USMV (0.69) and MTUM
+(0.66) all beat every one of them. The cap-weighted blend has its own
+section below.
+
+The tiered costs published before 2026-12-22 were too high: a bug gave
+almost no company a market cap, so nearly every trade paid the small-cap
+rate. The same fix brought JPM, BAC, USB and other wrongly typed common
+stocks into the universe. The conclusions did not change.
+
+These rows are, if anything, flattering: prices are loaded only for
+companies that still trade, so the names that went bankrupt or were
+bought out since 2014 are missing from the backtests.
 
 The honest summary:
 
@@ -113,6 +130,82 @@ The honest summary:
 > single-factor work is closed; the platform stays, but the search
 > over signal definitions / blends inside this scope was not
 > motivated.
+
+### Does market timing help?
+
+[results/market_timing/market_timing.md](results/market_timing/market_timing.md)
+asks whether cutting exposure can beat SPY, or match its Sharpe with a
+smaller drawdown. The rules and the test were committed before the first
+run. The rule chosen on SPY 1994-2013 (ten-month trend plus a 12%
+volatility target) met the goal on none of the five portfolios over
+2014-2024: on SPY itself it cut the drawdown from -33.7% to -18.1% but
+the Sharpe fell from 0.73 to 0.58.
+
+### Do the ideas hold once delisted companies are counted?
+
+[results/long_history/long_history.md](results/long_history/long_history.md)
+judges the same two ideas on the Ken French library portfolios (CRSP,
+delisted companies included, 1963-07 to 2026-10), after our own trading
+costs. Half momentum, half low volatility had a Sharpe of 0.60 against
+0.46 for the market over the whole history, but the edge comes from
+before 1994: from 2014 on it is 0.76 against 0.78, with a smaller
+drawdown (-19.4% against -24.8%, month-ends). Momentum alone returned
+more than the market in both, at about one and a half times its risk.
+
+### Does the blend beat SPY with market-cap weights?
+
+[results/blend_vs_spy/blend_vs_spy.md](results/blend_vs_spy/blend_vs_spy.md)
+weights each sleeve of the 50/50 blend by market cap instead of equally.
+Tiered costs, SPY on the same days:
+
+| Period | Portfolio | Annualised | Sharpe | Max DD |
+| --- | --- | ---: | ---: | ---: |
+| 2014-01-31 to 2024 | SPY | 13.47% | 0.73 | -33.7% |
+| | Blend, cap weights | 14.63% | 0.77 | -31.5% |
+| | Blend, equal weights | 11.49% | 0.61 | -38.4% |
+| 2025 to 2026-05-08 | SPY | 19.99% | 0.87 | -18.8% |
+| | Blend, cap weights | 27.34% | 1.13 | -18.2% |
+| | Blend, equal weights | 24.70% | 1.08 | -16.9% |
+
+It met the goal (a higher return than SPY) in both periods. That is not
+yet evidence of an edge:
+
+* Both intervals of the Sharpe difference contain zero: +0.04
+  [-0.23, +0.27] and +0.25 [-0.78, +1.01].
+* It was ahead of SPY in 6 of 13 calendar years. Without April 2026 it
+  returned 14.46% a year since 2025, SPY 12.17%.
+* The library's version, which includes delisted companies, led the
+  market by 0.5 points a year in 2014-2024 and trailed it from 2025 on
+  (9.73% against 17.63%).
+* The period from 2025 was added after the first result was seen, and
+  earlier runs had already used those years.
+
+### Can the index return be had with a smaller drawdown?
+
+[results/smaller_drawdown/smaller_drawdown.md](results/smaller_drawdown/smaller_drawdown.md)
+tries five fixed portfolios on the whole US market, daily since 1927 (the
+bond mixes since 1962). The protocol was committed before the first run.
+Goal: the Sharpe of the index with a smaller drawdown than both the index
+and an index + T-bill mix of the same volatility, in each of three periods.
+**No portfolio met it in all three.** Before 2014 nearly all did; from 2014
+on none did. Return a year, max drawdown and Sharpe of the main ones:
+
+| Portfolio | 1927-1993 | 1994-2013 | 2014 to 2026-10 |
+| --- | --- | --- | --- |
+| Index | 9.96%, -83.9%, 0.43 | 9.42%, -54.7%, 0.42 | 13.21%, -34.3%, 0.69 |
+| 90% index, 10% T-bills | 9.46%, -80.3%, 0.43 | 8.93%, -50.4%, 0.42 | 12.18%, -31.2%, 0.69 |
+| 12% volatility target | 9.52%, -58.5%, 0.52 | 8.98%, -34.4%, 0.53 | 9.68%, -21.6%, 0.65 |
+| 16% target, up to 150% | 11.18%, -71.0%, 0.50 | 11.05%, -45.9%, 0.54 | 12.07%, -28.2%, 0.63 |
+
+* T-bills keep the Sharpe for certain, and the return shrinks with the
+  drawdown. Keeping the return as well takes a higher Sharpe than the
+  index has, and no rule here has shown one since 2014.
+* Every interval of the Sharpe difference over the whole history contains
+  zero, so even the early lead may be noise.
+* The closest without borrowing is the half momentum, half low volatility
+  blend of the previous sections. In the library version, month-ends, it
+  returned 12.83% with a -19.4% drawdown from 2014 on, the market 13.20%
+  with -24.8%.
 
 ### What this study deliberately did **not** cover
 
@@ -186,13 +279,14 @@ uv run mypy                            # types (strict)
 # .env: set EDGAR_USER_AGENT to a real "Org Name contact@example.com" string
 # (SEC requires identifying contact info on every request).
 
-# 1. EODHD: load the survivorship-free US universe (NYSE / NASDAQ / AMEX,
+# 1. EODHD: load the list of US securities (NYSE / NASDAQ / AMEX,
 #    common + preferred, active + delisted).
 uv run python -m scripts.ingest_eodhd --mode universe
 
 # 2. EODHD: per-ticker daily prices, splits and dividends. The script
 #    iterates the active universe and ingests one ticker at a time.
-uv run python -m scripts.ingest_eodhd --mode prices
+#    (ingest_eodhd --mode prices without --ticker loads a short sample only.)
+uv run python -m scripts.backfill_all_prices
 
 # 3. CIK resolver: link EODHD securities to SEC CIKs by matching against
 #    SEC's company_tickers_exchange.json and an override CSV.
@@ -240,6 +334,13 @@ uv run python -m scripts.validate_factor \
 # Combined 50/50 momentum + low-vol portfolio with monthly capital reset.
 uv run python -m scripts.validate_combined
 uv run python -m scripts.validate_combined --cost-model tiered
+
+# The blend with market-cap weights against SPY, 2014-2024 and from 2025.
+uv run python -m scripts.validate_combined --cost-model tiered --weighting equal \
+    --end 2026-05-08 --output-dir results/blend_vs_spy/equal
+uv run python -m scripts.validate_combined --cost-model tiered --weighting cap \
+    --end 2026-05-08 --output-dir results/blend_vs_spy/cap
+uv run python -m scripts.validate_blend
 ```
 
 Each run writes a Markdown report, three PNGs, and a CSV of universe
@@ -276,7 +377,8 @@ equity-research/
 │   ├── seed_spy.py                 # SPY benchmark security row
 │   ├── seed_factor_etfs.py         # MTUM + USMV benchmark rows
 │   ├── validate_factor.py          # per-factor LO + LS validation
-│   └── validate_combined.py        # 50/50 momentum + low-vol portfolio
+│   ├── validate_combined.py        # 50/50 momentum + low-vol portfolio
+│   └── validate_blend.py           # cap-weighted blend against SPY
 ├── src/equity_research/
 │   ├── config.py                   # pydantic-settings, .env, defaults
 │   ├── logging.py                  # structlog JSON
@@ -288,7 +390,7 @@ equity-research/
 │   │   └── storage/                # DB models, session helpers
 │   ├── universe/                   # builder + PIT data access readers
 │   ├── signals/                    # Momentum 12-1, Low-Vol 252
-│   ├── portfolio/                  # LongOnlyDecile, LongShortDecile
+│   ├── portfolio/                  # LongOnlyDecile, LongShortDecile, CapWeightedLongOnlyDecile
 │   ├── backtester/                 # engine, costs (flat + mcap-tiered), returns, results
 │   └── validation/                 # walk-forward, embargo, runner
 ├── results/                        # committed validation reports + decision doc

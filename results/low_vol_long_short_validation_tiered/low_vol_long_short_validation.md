@@ -4,7 +4,7 @@
 **Initial capital:** 100,000
 **Rebalance:** monthly
 **Universe rule:** custom (see below)
-**Costs:** default `TransactionCostConfig` (10 bps round-trip, 50 bps annual short borrow)
+**Costs:** mcap-tiered `MCapTieredCostConfig` (6 / 10 / 20 / 30 bps round-trip by mcap tier, 50 bps annual short borrow)
 
 Gross exposure: 200%, net exposure: +0%.
 
@@ -21,15 +21,15 @@ Gross exposure: 200%, net exposure: +0%.
 
 | Metric                | Value |
 | --------------------- | ----- |
-| Total return          | -75.48% |
-| Annualised return     | -12.09% |
-| Annualised volatility | 29.82% |
-| Sharpe ratio          | -0.37 |
-| Sortino ratio         | -0.56 |
-| Max drawdown          | -87.20% |
-| Calmar ratio          | -0.14 |
-| Total costs (USD)     | 26,953.92 |
-| Avg annual turnover   | 806.18% |
+| Total return          | -53.08% |
+| Annualised return     | -6.70% |
+| Annualised volatility | 27.64% |
+| Sharpe ratio          | -0.17 |
+| Sortino ratio         | -0.26 |
+| Max drawdown          | -76.92% |
+| Calmar ratio          | -0.09 |
+| Total costs (USD)     | 19,570.67 |
+| Avg annual turnover   | 739.37% |
 
 ## Cumulative return vs SPY
 
@@ -45,32 +45,32 @@ SPY total return over the window: **+288.81%**.
 
 |   year |    mean |    std |   sharpe |    n_obs |
 |-------:|--------:|-------:|---------:|---------:|
-|   2014 |  0.0000 | 0.0142 |   0.0410 | 232.0000 |
-|   2015 |  0.0001 | 0.0134 |   0.1179 | 252.0000 |
-|   2016 | -0.0003 | 0.0195 |  -0.2166 | 252.0000 |
-|   2017 | -0.0010 | 0.0113 |  -1.3567 | 251.0000 |
-|   2018 | -0.0001 | 0.0157 |  -0.1298 | 251.0000 |
-|   2019 | -0.0010 | 0.0156 |  -0.9922 | 252.0000 |
-|   2020 | -0.0024 | 0.0247 |  -1.5391 | 253.0000 |
-|   2021 |  0.0001 | 0.0215 |   0.0770 | 252.0000 |
-|   2022 |  0.0018 | 0.0295 |   0.9508 | 251.0000 |
-|   2023 | -0.0011 | 0.0178 |  -0.9823 | 250.0000 |
-|   2024 |  0.0002 | 0.0155 |   0.1840 | 252.0000 |
+|   2014 |  0.0000 | 0.0109 |   0.0112 | 232.0000 |
+|   2015 |  0.0004 | 0.0113 |   0.6081 | 252.0000 |
+|   2016 | -0.0004 | 0.0167 |  -0.4100 | 252.0000 |
+|   2017 | -0.0005 | 0.0089 |  -0.9734 | 251.0000 |
+|   2018 |  0.0003 | 0.0129 |   0.3818 | 251.0000 |
+|   2019 | -0.0005 | 0.0132 |  -0.5867 | 252.0000 |
+|   2020 | -0.0021 | 0.0236 |  -1.3924 | 253.0000 |
+|   2021 |  0.0003 | 0.0196 |   0.2633 | 252.0000 |
+|   2022 |  0.0026 | 0.0296 |   1.3941 | 251.0000 |
+|   2023 | -0.0017 | 0.0185 |  -1.4454 | 250.0000 |
+|   2024 |  0.0002 | 0.0146 |   0.2104 | 252.0000 |
 
 ## Universe size over time
 
 ![Universe size](universe_size.png)
 
-Min / max / first / last membership over the window: **619 / 1077 / 619 / 1056**.
+Min / max / first / last membership over the window: **866 / 1072 / 866 / 1052**.
 
 COVID window (Jan -> Jun 2020):
 
-* 2020-01-31: 989
-* 2020-02-28: 976
-* 2020-03-31: 928
-* 2020-04-30: 968
-* 2020-05-29: 985
-* 2020-06-30: 1001
+* 2020-01-31: 1068
+* 2020-02-28: 1063
+* 2020-03-31: 1048
+* 2020-04-30: 1055
+* 2020-05-29: 1058
+* 2020-06-30: 1062
 
 Top-1000-by-mcap universes are dominated by names whose market cap stays comfortably above the $1B floor through the COVID drawdown, so the dip magnitude is small even with the mcap filter live. The 10% buffer band also keeps marginal members in across the trough rather than letting them churn out and back in.
 
@@ -82,12 +82,12 @@ Aligned months in this run: **132**.
 
 | Measure | Value |
 | --- | --- |
-| Strategy market beta (vs SPY)        | -0.802 |
-| Strategy alpha (monthly, vs SPY)     | -0.0021 |
-| Alpha SE (monthly)                   | 0.0063 |
-| Alpha t-stat                         | -0.34 |
-| Alpha 95% CI (monthly)               | [-0.0144, +0.0102] |
-| Alpha 95% CI (annualised, x12)       | [-17.27%, +12.20%] |
+| Strategy market beta (vs SPY)        | -0.897 |
+| Strategy alpha (monthly, vs SPY)     | +0.0046 |
+| Alpha SE (monthly)                   | 0.0054 |
+| Alpha t-stat                         | +0.86 |
+| Alpha 95% CI (monthly)               | [-0.0059, +0.0152] |
+| Alpha 95% CI (annualised, x12)       | [-7.08%, +18.23%] |
 
 **Statistical-significance read:** a t-stat with absolute value above 2 is the conventional bar for "alpha is distinguishable from zero on this sample". The 95% CI for the annualised alpha shows the practical-significance range — a CI spanning zero means the realised alpha is indistinguishable from noise.
 
@@ -101,18 +101,18 @@ _(no data)_
 
 | Metric | This (Long-short top/bottom decile) | Peer (Long-only top decile) | SPY |
 | --- | ---: | ---: | ---: |
-| Total return | -75.48% | +194.60% | +288.81% |
-| Annualised return | -12.09% | +10.42% | +13.16% |
-| Annualised vol | 29.82% | 15.93% | - |
-| Sharpe ratio | -0.37 | 0.55 | - |
-| Sortino ratio | -0.56 | 0.61 | - |
-| Max drawdown | -87.20% | -40.85% | - |
-| Calmar ratio | -0.14 | 0.25 | - |
-| Avg annual turnover | 806.18% | 265.20% | - |
-| Total costs (USD) | 26,954 | 20,241 | - |
-| Market beta vs SPY | -0.802 | +0.823 | - |
-| Monthly alpha vs SPY | -0.0021 | -0.0004 | - |
-| Alpha t-stat | -0.34 | -0.20 | - |
+| Total return | -53.08% | +192.84% | +288.81% |
+| Annualised return | -6.70% | +10.35% | +13.16% |
+| Annualised vol | 27.64% | 14.34% | - |
+| Sharpe ratio | -0.17 | 0.65 | - |
+| Sortino ratio | -0.26 | 0.73 | - |
+| Max drawdown | -76.92% | -39.25% | - |
+| Calmar ratio | -0.09 | 0.26 | - |
+| Avg annual turnover | 739.37% | 276.85% | - |
+| Total costs (USD) | 19,571 | 7,814 | - |
+| Market beta vs SPY | -0.897 | +0.707 | - |
+| Monthly alpha vs SPY | +0.0046 | +0.0005 | - |
+| Alpha t-stat | +0.86 | +0.29 | - |
 
 See `../low_vol_strategy_summary.md` for the cross-variant decomposition (how much of long-only outperformance came from market beta vs alpha) and the multi-strategy fit discussion.
 
@@ -129,8 +129,8 @@ See `../low_vol_strategy_summary.md` for the cross-variant decomposition (how mu
 * Universe loader: EODHD `/exchange-symbol-list/US` (active + delisted)
 * Prices: EODHD `/eod`, `/splits`, `/div` per ticker (vendor
   adjusted_close persisted; self-recompute deferred to Phase 2)
-* Risk-free rate: flat 2.50% (FRED not configured
-  in this run)
+* Risk-free rate: Ken French `RF` (1-month T-bill, monthly), mean
+  1.52% p.a. over the window
 * SPY benchmark: EODHD `/eod` for SPY; loaded as a non-universe security
 
 ## What is intentionally not in this report

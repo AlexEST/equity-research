@@ -11,8 +11,8 @@ Two implementations:
 
 * :class:`Momentum12_1` — reads each security's parquet history at
   signal-compute time. Simple; fine for SAMPLE_ROSTER scale.
-* :class:`Momentum12_1Prefetched` — eagerly loads the entire
-  ``prices_daily`` panel into memory once, then answers each
+* :class:`Momentum12_1Prefetched` — eagerly loads the price history
+  it is given into memory once, then answers each
   rebalance with a vectorized lookup. Necessary at full-universe
   scale (~7k+ securities x 180 rebalances) where per-call reads
   would be O(N x M) parquet opens.
@@ -30,7 +30,7 @@ from datetime import date, timedelta
 import pandas as pd
 import polars as pl
 
-from equity_research.data.ingestion.eodhd.storage import PricesStorage
+from equity_research.data.ingestion.eodhd.storage import PriceHistory, PricesStorage
 from equity_research.logging import get_logger
 
 _log = get_logger(__name__)
@@ -98,14 +98,12 @@ def _close_at_or_before(history: pd.DataFrame, cutoff: date) -> float | None:
 class Momentum12_1Prefetched:  # noqa: N801 — canonical factor name
     """Cache-backed 12-1 momentum.
 
-    Loads every year file in the parquet store once, builds a wide
+    Loads the price history it is given once, builds a wide
     DataFrame indexed by date with one column per ``security_id``
     holding ``adjusted_close`` values, then answers each call by
     vectorized ``asof`` lookup. Memory cost is roughly
-    ``n_securities x n_trading_days x 8 bytes``; at full-universe
-    scale (~24k securities x 17y x 252d) this is around 7 GB —
-    expensive, but a one-shot cost vs. millions of per-call parquet
-    opens.
+    ``n_securities x n_trading_days x 8 bytes``, so narrow the history
+    to the backtest first (``universe.data_access.price_scope``).
 
     Use this when running validation over the full US universe;
     ``Momentum12_1`` is the right choice for SAMPLE_ROSTER smoke
@@ -114,47 +112,19 @@ class Momentum12_1Prefetched:  # noqa: N801 — canonical factor name
 
     def __init__(
         self,
-        storage: PricesStorage,
+        storage: PriceHistory,
         *,
         skip_days: int = _SKIP_CALENDAR_DAYS,
         lookback_days: int = _LOOKBACK_CALENDAR_DAYS,
     ) -> None:
         self.skip_days = skip_days
         self.lookback_days = lookback_days
-        self._panel = self._build_panel(storage)
+        self._panel = storage.panel(pl.col("adjusted_close"))
         _log.info(
             "signals.momentum_12_1.prefetched",
             n_securities=self._panel.shape[1] if not self._panel.empty else 0,
             n_dates=self._panel.shape[0] if not self._panel.empty else 0,
         )
-
-    @staticmethod
-    def _build_panel(storage: PricesStorage) -> pd.DataFrame:
-        prices_dir = storage._root / "prices_daily"
-        if not prices_dir.exists():
-            return pd.DataFrame()
-        frames: list[pd.DataFrame] = []
-        for year_dir in sorted(prices_dir.iterdir()):
-            if not year_dir.is_dir() or not year_dir.name.startswith("year="):
-                continue
-            file_path = year_dir / "prices.parquet"
-            if not file_path.exists():
-                continue
-            year_pl = pl.read_parquet(
-                file_path,
-                columns=["security_id", "date", "adjusted_close"],
-            )
-            frames.append(year_pl.to_pandas())
-        if not frames:
-            return pd.DataFrame()
-        long_df = pd.concat(frames, ignore_index=True)
-        long_df["date"] = pd.to_datetime(long_df["date"])
-        return long_df.pivot_table(
-            index="date",
-            columns="security_id",
-            values="adjusted_close",
-            aggfunc="last",
-        ).sort_index()
 
     def __call__(self, as_of: date, universe: set[int]) -> pd.Series:
         if not universe or self._panel.empty:

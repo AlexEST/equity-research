@@ -4,7 +4,7 @@
 **Initial capital:** 100,000
 **Rebalance:** monthly
 **Universe rule:** custom (see below)
-**Costs:** default `TransactionCostConfig` (10 bps round-trip, 50 bps annual short borrow)
+**Costs:** mcap-tiered `MCapTieredCostConfig` (6 / 10 / 20 / 30 bps round-trip by mcap tier, 50 bps annual short borrow)
 
 Gross exposure: 200%, net exposure: +0%.
 
@@ -21,15 +21,15 @@ Gross exposure: 200%, net exposure: +0%.
 
 | Metric                | Value |
 | --------------------- | ----- |
-| Total return          | -23.48% |
-| Annualised return     | -2.42% |
-| Annualised volatility | 28.38% |
-| Sharpe ratio          | -0.03 |
-| Sortino ratio         | -0.04 |
-| Max drawdown          | -48.77% |
-| Calmar ratio          | -0.05 |
-| Total costs (USD)     | 55,990.04 |
-| Avg annual turnover   | 1595.92% |
+| Total return          | +6.25% |
+| Annualised return     | +0.56% |
+| Annualised volatility | 26.02% |
+| Sharpe ratio          | 0.09 |
+| Sortino ratio         | 0.12 |
+| Max drawdown          | -47.34% |
+| Calmar ratio          | 0.01 |
+| Total costs (USD)     | 30,353.44 |
+| Avg annual turnover   | 1581.14% |
 
 ## Cumulative return vs SPY
 
@@ -45,32 +45,32 @@ SPY total return over the window: **+288.81%**.
 
 |   year |    mean |    std |   sharpe |    n_obs |
 |-------:|--------:|-------:|---------:|---------:|
-|   2014 | -0.0009 | 0.0105 |  -1.2860 | 232.0000 |
-|   2015 |  0.0006 | 0.0151 |   0.6669 | 252.0000 |
-|   2016 | -0.0013 | 0.0143 |  -1.4684 | 252.0000 |
-|   2017 |  0.0002 | 0.0102 |   0.3239 | 251.0000 |
-|   2018 |  0.0003 | 0.0108 |   0.3967 | 251.0000 |
-|   2019 | -0.0004 | 0.0126 |  -0.5295 | 252.0000 |
-|   2020 |  0.0012 | 0.0357 |   0.5220 | 253.0000 |
-|   2021 |  0.0003 | 0.0200 |   0.2083 | 252.0000 |
-|   2022 |  0.0013 | 0.0235 |   0.8566 | 251.0000 |
-|   2023 | -0.0008 | 0.0140 |  -0.8948 | 250.0000 |
-|   2024 |  0.0002 | 0.0126 |   0.2415 | 252.0000 |
+|   2014 | -0.0005 | 0.0079 |  -1.0835 | 232.0000 |
+|   2015 |  0.0009 | 0.0130 |   1.0829 | 252.0000 |
+|   2016 | -0.0014 | 0.0136 |  -1.5830 | 252.0000 |
+|   2017 |  0.0001 | 0.0090 |   0.1644 | 251.0000 |
+|   2018 |  0.0000 | 0.0091 |   0.0652 | 251.0000 |
+|   2019 | -0.0001 | 0.0116 |  -0.1495 | 252.0000 |
+|   2020 |  0.0010 | 0.0319 |   0.5130 | 253.0000 |
+|   2021 | -0.0004 | 0.0190 |  -0.3158 | 252.0000 |
+|   2022 |  0.0017 | 0.0223 |   1.2395 | 251.0000 |
+|   2023 | -0.0008 | 0.0144 |  -0.8432 | 250.0000 |
+|   2024 |  0.0010 | 0.0120 |   1.3738 | 252.0000 |
 
 ## Universe size over time
 
 ![Universe size](universe_size.png)
 
-Min / max / first / last membership over the window: **623 / 1077 / 623 / 1059**.
+Min / max / first / last membership over the window: **866 / 1072 / 866 / 1052**.
 
 COVID window (Jan -> Jun 2020):
 
-* 2020-01-31: 989
-* 2020-02-28: 975
-* 2020-03-31: 926
-* 2020-04-30: 964
-* 2020-05-29: 983
-* 2020-06-30: 1001
+* 2020-01-31: 1068
+* 2020-02-28: 1063
+* 2020-03-31: 1048
+* 2020-04-30: 1055
+* 2020-05-29: 1058
+* 2020-06-30: 1062
 
 Top-1000-by-mcap universes are dominated by names whose market cap stays comfortably above the $1B floor through the COVID drawdown, so the dip magnitude is small even with the mcap filter live. The 10% buffer band also keeps marginal members in across the trough rather than letting them churn out and back in.
 
@@ -84,13 +84,13 @@ Aligned months in this run: **132**.
 
 | Measure | Value |
 | --- | --- |
-| Raw Pearson(strategy, UMD)              | +0.828 |
-| Residual Pearson(strategy - beta*MKT, UMD) | +0.771 |
-| Strategy market beta (vs SPY)           | -0.257 |
-| Strategy alpha (monthly, vs SPY)        | -0.0001 |
-| Alpha SE (monthly)                      | 0.0050 |
-| Alpha t-stat                            | -0.01 |
-| Alpha 95% CI (annualised)               | [-11.85%, +11.72%] |
+| Raw Pearson(strategy, UMD)              | +0.906 |
+| Residual Pearson(strategy - beta*MKT, UMD) | +0.836 |
+| Strategy market beta (vs SPY)           | -0.345 |
+| Strategy alpha (monthly, vs SPY)        | +0.0041 |
+| Alpha SE (monthly)                      | 0.0046 |
+| Alpha t-stat                            | +0.90 |
+| Alpha 95% CI (annualised)               | [-5.82%, +15.73%] |
 
 This variant is market-neutral by construction (gross 200%, net 0%), so the **raw** correlation against UMD is the apples-to-apples factor-purity read. The residual row is shown for cross-reference; the regression beta is small (by construction) and the residual correlation should track the raw correlation closely.
 
@@ -102,20 +102,20 @@ _(no data)_
 
 | Metric | This (Long-short top/bottom decile) | Peer (Long-only top decile) | SPY |
 | --- | ---: | ---: | ---: |
-| Total return | -23.48% | +314.64% | +288.81% |
-| Annualised return | -2.42% | +13.93% | +13.16% |
-| Annualised vol | 28.38% | 27.72% | - |
-| Sharpe ratio | -0.03 | 0.52 | - |
-| Sortino ratio | -0.04 | 0.67 | - |
-| Max drawdown | -48.77% | -38.51% | - |
-| Calmar ratio | -0.05 | 0.36 | - |
-| Avg annual turnover | 1595.92% | 755.93% | - |
-| Total costs (USD) | 55,990 | 58,412 | - |
-| UMD raw correlation | +0.828 | -0.137 | - |
-| UMD residual correlation | +0.771 | +0.242 | - |
-| Market beta vs SPY | -0.257 | +1.281 | - |
-| Monthly alpha vs SPY | -0.0001 | -0.0005 | - |
-| Alpha t-stat | -0.01 | -0.13 | - |
+| Total return | +6.25% | +259.34% | +288.81% |
+| Annualised return | +0.56% | +12.45% | +13.16% |
+| Annualised vol | 26.02% | 24.55% | - |
+| Sharpe ratio | 0.09 | 0.54 | - |
+| Sortino ratio | 0.12 | 0.69 | - |
+| Max drawdown | -47.34% | -38.77% | - |
+| Calmar ratio | 0.01 | 0.32 | - |
+| Avg annual turnover | 1581.14% | 765.31% | - |
+| Total costs (USD) | 30,353 | 17,775 | - |
+| UMD raw correlation | +0.906 | -0.088 | - |
+| UMD residual correlation | +0.836 | +0.376 | - |
+| Market beta vs SPY | -0.345 | +1.163 | - |
+| Monthly alpha vs SPY | +0.0041 | -0.0013 | - |
+| Alpha t-stat | +0.90 | -0.42 | - |
 
 See `../momentum_strategy_summary.md` for the cross-variant decomposition (how much of long-only outperformance came from market beta vs alpha) and the multi-strategy fit discussion.
 
@@ -132,8 +132,8 @@ See `../momentum_strategy_summary.md` for the cross-variant decomposition (how m
 * Universe loader: EODHD `/exchange-symbol-list/US` (active + delisted)
 * Prices: EODHD `/eod`, `/splits`, `/div` per ticker (vendor
   adjusted_close persisted; self-recompute deferred to Phase 2)
-* Risk-free rate: flat 2.50% (FRED not configured
-  in this run)
+* Risk-free rate: Ken French `RF` (1-month T-bill, monthly), mean
+  1.52% p.a. over the window
 * SPY benchmark: EODHD `/eod` for SPY; loaded as a non-universe security
 
 ## What is intentionally not in this report

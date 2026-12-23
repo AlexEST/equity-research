@@ -93,7 +93,8 @@ def test_full_turnover_first_period() -> None:
         period_days=21,
         prices=_prices([1, 2, 3, 4, 5], price=50.0),
     )
-    expected_spread = 1.0 * pv * (10.0 / 10_000.0)  # 100% turnover
+    # Buying 100% of NAV is one side of a round trip: half of 10 bps.
+    expected_spread = 1.0 * pv * (10.0 / 2 / 10_000.0)
     assert result["spread_impact"] == pytest.approx(expected_spread)
 
 
@@ -120,8 +121,8 @@ def test_no_change_no_spread_cost() -> None:
 
 
 def test_liquidation_full_turnover_again() -> None:
-    """Closing every position counts as the same gross-exposure-worth
-    of trades as opening them did."""
+    """Closing every position is the other side of the round trip and
+    costs the same half-rate as opening them did."""
     model = TransactionCostModel()
     held = _equal_weights([1, 2, 3], total=1.0)
     empty = pd.Series(dtype="float64", index=pd.Index([], name="security_id"))
@@ -133,8 +134,37 @@ def test_liquidation_full_turnover_again() -> None:
         period_days=21,
         prices=_prices([1, 2, 3], price=100.0),
     )
-    expected_spread = 1.0 * pv * (10.0 / 10_000.0)
+    expected_spread = 1.0 * pv * (10.0 / 2 / 10_000.0)
     assert result["spread_impact"] == pytest.approx(expected_spread)
+
+
+@pytest.mark.parametrize("round_trip_bps", [10.0, 30.0])
+def test_open_then_close_costs_exactly_one_round_trip(round_trip_bps: float) -> None:
+    """Buying a book from cash and later selling it is one round trip,
+    so the two legs together pay ``round_trip_bps`` on the notional —
+    not twice that."""
+    cfg = TransactionCostConfig(
+        cost_bps_round_trip=round_trip_bps,
+        short_borrow_bps_annual=0.0,
+        commission_per_share=0.0,
+        commission_minimum=0.0,
+    )
+    model = TransactionCostModel(cfg)
+    book = _equal_weights([1, 2, 3, 4], total=1.0)
+    empty = pd.Series(dtype="float64", index=pd.Index([], name="security_id"))
+    prices = _prices([1, 2, 3, 4], price=100.0)
+    pv = 1_000_000.0
+
+    opened = model.compute_period_costs(
+        old_weights=empty, new_weights=book, portfolio_value=pv, period_days=21, prices=prices
+    )
+    closed = model.compute_period_costs(
+        old_weights=book, new_weights=empty, portfolio_value=pv, period_days=21, prices=prices
+    )
+
+    assert opened["spread_impact"] + closed["spread_impact"] == pytest.approx(
+        pv * round_trip_bps / 10_000.0
+    )
 
 
 # 6 -----------------------------------------------------------------------

@@ -25,14 +25,15 @@ Architectural notes (per user spec 2026-05-09):
 Corporate-action handling **inside** the period:
 
 * Splits / dividends: invisible — already in adjusted_close.
+* Missing bars: a gap between two observed prices is bridged, so the
+  move across the gap lands on the day the security trades again.
 * Delistings: a security that drops out of ``prices`` mid-period
-  contributes 0 to subsequent returns; its weight collapses to zero
-  on the day after the last observed price (conservative "zero
-  recovery" assumption).
-* Mergers (cash / stock): out of scope for 5c-iii-A. The (5c-iii-C)
-  engine wires a CA handler that converts these into either
-  delistings (cash leg) or successor positions (stock leg) before
-  this function sees the prices.
+  contributes 0 to subsequent returns and keeps its weight, i.e. it
+  is carried at its last observed price until the next rebalance
+  (last-price recovery, not zero recovery).
+* Mergers (cash / stock): no corporate-action handler exists in the
+  engine, so a merged-away security looks like a delisting here
+  (carried at its last price, sold at the next rebalance).
 """
 
 from __future__ import annotations
@@ -47,6 +48,8 @@ _log = get_logger(__name__)
 def compute_holding_period(
     initial_weights: pd.Series,
     prices: pd.DataFrame,
+    *,
+    cash_rate_daily: pd.Series | None = None,
 ) -> tuple[pd.Series, pd.DataFrame]:
     """Compute daily portfolio returns and drifted weights.
 
@@ -57,6 +60,13 @@ def compute_holding_period(
     ``prices`` is a DataFrame indexed by ``date`` (ascending) with
     columns ``security_id``. The first row is the rebalance close;
     subsequent rows are the close on each subsequent trading day.
+
+    ``cash_rate_daily`` is the per-day rate earned by the capital not
+    held in stocks, ``1 - sum(weights)``: zero for a fully invested
+    long-only book, the whole NAV for a dollar-neutral long-short
+    (its collateral). It must cover every date in ``prices.index``.
+    Omitted, cash earns nothing. Short-borrow fees are charged by the
+    cost model, not here.
 
     Returns ``(portfolio_returns, weights_history)``:
 
@@ -79,7 +89,11 @@ def compute_holding_period(
     cols = prices.columns
     weights_now = initial_weights.reindex(cols, fill_value=0.0).astype("float64")
 
-    stock_returns = prices.pct_change().fillna(0.0)
+    # Forward-fill so a missing bar between two prices does not swallow
+    # the move across it (pandas >= 3 pct_change no longer pads). After
+    # the last observed price the fill yields a flat price, i.e. 0 return.
+    stock_returns = prices.ffill().pct_change().fillna(0.0)
+    cash_returns = _cash_returns_on(prices.index, cash_rate_daily)
 
     portfolio_returns: list[float] = []
     weights_history: list[pd.Series] = []
@@ -91,7 +105,10 @@ def compute_holding_period(
             continue
 
         ret_today = stock_returns.iloc[i]
-        port_ret = float((weights_now * ret_today).sum())
+        cash_weight = 1.0 - float(weights_now.sum())
+        port_ret = float((weights_now * ret_today).sum()) + cash_weight * float(
+            cash_returns.iloc[i]
+        )
         portfolio_returns.append(port_ret)
 
         denominator = 1.0 + port_ret
@@ -119,6 +136,15 @@ def compute_holding_period(
     history = pd.DataFrame(weights_history, index=prices.index)
     history.columns.name = "security_id"
     return portfolio_series, history
+
+
+def _cash_returns_on(index: pd.Index, cash_rate_daily: pd.Series | None) -> pd.Series:
+    if cash_rate_daily is None:
+        return pd.Series(0.0, index=index, dtype="float64")
+    aligned = cash_rate_daily.reindex(index)
+    if aligned.isna().any():
+        raise ValueError("cash_rate_daily must cover every date in prices.index")
+    return aligned.astype("float64")
 
 
 def stitch_period_returns(periods: list[pd.Series]) -> pd.Series:

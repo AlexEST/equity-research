@@ -314,3 +314,95 @@ def test_load_universe_resolves_existing_security_by_active_ticker(
         sa.select(sa.func.count(Security.security_id)).where(Security.cik == "0000320193")
     )
     assert aapl_count == 1
+
+
+def _listing(code: str, vendor_type: str, isin: str | None) -> dict[str, str | None]:
+    return {
+        "Code": code,
+        "Name": code,
+        "Country": "USA",
+        "Exchange": "NYSE",
+        "Currency": "USD",
+        "Type": vendor_type,
+        "Isin": isin,
+    }
+
+
+def _load(session: Session, settings: Settings, active: list[dict[str, str | None]]) -> None:
+    with respx.mock(base_url=settings.eodhd_base_url) as mock:
+        mock.get("/exchange-symbol-list/US").mock(
+            side_effect=[httpx.Response(200, json=active), httpx.Response(200, json=[])]
+        )
+        with EodhdClient(settings) as client:
+            load_universe(
+                session, client=client, exchange_group="US", as_of=AS_OF, force_refresh=True
+            )
+
+
+def _types_by_ticker(session: Session) -> dict[str, str]:
+    rows = session.execute(
+        sa.select(SecurityTicker.ticker, Security.asset_type).join(
+            Security, Security.security_id == SecurityTicker.security_id
+        )
+    )
+    return {ticker: asset_type for ticker, asset_type in rows}
+
+
+@pytest.mark.parametrize("common_first", [True, False])
+def test_a_preferred_line_with_the_common_isin_does_not_retype_the_common(
+    db_session: Session, eodhd_settings: Settings, common_first: bool
+) -> None:
+    """The vendor stamps JPMorgan's common ISIN on its preferred lines. The
+    common stock used to end up typed as preferred, which dropped it, Bank
+    of America and U.S. Bancorp from every universe."""
+    isin = "US46625H1005"
+    listings = [
+        _listing("JPM", "Common Stock", isin),
+        _listing("JPM-PC", "Preferred Stock", isin),
+        _listing("JPM-PD", "Preferred Stock", isin),
+    ]
+    _load(db_session, eodhd_settings, listings if common_first else listings[::-1])
+
+    assert _types_by_ticker(db_session) == {"JPM": "common_stock"}
+
+
+def test_a_common_already_stored_as_preferred_is_repaired(
+    db_session: Session, eodhd_settings: Settings
+) -> None:
+    jpmorgan = Security(isin="US46625H1005", name="JPMorgan", asset_type="preferred_stock")
+    db_session.add(jpmorgan)
+    db_session.flush()
+    db_session.add(
+        SecurityTicker(security_id=jpmorgan.security_id, ticker="JPM", valid_from=date(1980, 1, 2))
+    )
+    db_session.flush()
+
+    _load(
+        db_session,
+        eodhd_settings,
+        [
+            _listing("JPM", "Common Stock", "US46625H1005"),
+            _listing("JPM-PC", "Preferred Stock", "US46625H1005"),
+        ],
+    )
+
+    assert _types_by_ticker(db_session) == {"JPM": "common_stock"}
+
+
+def test_lines_that_only_the_vendor_calls_common_are_not_typed_as_common(
+    db_session: Session, eodhd_settings: Settings
+) -> None:
+    codes = ["T", "TBB", "BRK-B", "NEE-P-T", "FLG-PA", "OXY-WT", "BAC-WS-A", "AIIA-U", "HTZWW"]
+    _load(db_session, eodhd_settings, [_listing(code, "Common Stock", None) for code in codes])
+
+    assert _types_by_ticker(db_session) == {
+        "T": "common_stock",
+        "TBB": "other",
+        "BRK-B": "common_stock",
+        "NEE-P-T": "preferred_stock",
+        "FLG-PA": "preferred_stock",
+        "OXY-WT": "other",
+        "BAC-WS-A": "other",
+        "AIIA-U": "other",
+        "HTZWW": "other",
+    }

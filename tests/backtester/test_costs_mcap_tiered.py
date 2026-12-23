@@ -32,7 +32,7 @@ _PORTFOLIO_VALUE = 1_000_000.0
 
 def _three_position_change() -> tuple[pd.Series, pd.Series]:
     """Sets up a simple before/after where each of three securities
-    contributes 10% of one-sided turnover."""
+    is bought for 10% of NAV."""
     old = pd.Series({1: 0.0, 2: 0.0, 3: 0.0})
     new = pd.Series({1: 0.10, 2: 0.10, 3: 0.10})
     return old, new
@@ -65,10 +65,44 @@ def test_tiered_spread_picks_correct_tier_per_security() -> None:
         as_of=date(2024, 6, 30),
     )
 
-    # Each position trades 10% of $1M = $100k.
-    # Tier 1 ($100B): 6 bps -> $60. Tier 3 ($5B): 20 bps -> $200.
-    # Tier 4 ($1.5B): 30 bps -> $300. Total spread = $560.
-    assert costs["spread_impact"] == 60.0 + 200.0 + 300.0
+    # Each position buys 10% of $1M = $100k, one side of a round trip.
+    # Tier 1 ($100B): 6/2 bps -> $30. Tier 3 ($5B): 20/2 bps -> $100.
+    # Tier 4 ($1.5B): 30/2 bps -> $150. Total spread = $280.
+    assert costs["spread_impact"] == pytest.approx(30.0 + 100.0 + 150.0)
+
+
+def test_open_then_close_costs_exactly_one_tier_round_trip() -> None:
+    """Buying a $100B name and later selling it is one round trip at
+    that name's tier rate (6 bps), not two."""
+
+    def lookup(_d: date, ids: Sequence[int]) -> dict[int, float]:
+        return {int(sid): 100e9 for sid in ids}
+
+    model = MCapTieredCostModel(mcap_lookup=lookup)
+    empty = pd.Series(dtype="float64")
+    book = pd.Series({1: 1.0})
+    prices = pd.Series({1: 100.0})
+
+    opened = model.compute_period_costs(
+        old_weights=empty,
+        new_weights=book,
+        portfolio_value=_PORTFOLIO_VALUE,
+        period_days=21,
+        prices=prices,
+        as_of=date(2024, 6, 30),
+    )
+    closed = model.compute_period_costs(
+        old_weights=book,
+        new_weights=empty,
+        portfolio_value=_PORTFOLIO_VALUE,
+        period_days=21,
+        prices=prices,
+        as_of=date(2024, 7, 31),
+    )
+
+    assert opened["spread_impact"] + closed["spread_impact"] == pytest.approx(
+        _PORTFOLIO_VALUE * 6.0 / 10_000.0
+    )
 
 
 def test_unknown_mcap_falls_through_to_fallback() -> None:
@@ -81,7 +115,7 @@ def test_unknown_mcap_falls_through_to_fallback() -> None:
 
     model = MCapTieredCostModel(mcap_lookup=lookup)
     old = pd.Series({1: 0.0})
-    new = pd.Series({1: 1.0})  # 100% one-sided turnover
+    new = pd.Series({1: 1.0})  # buy 100% of NAV
     prices = pd.Series({1: 50.0})
 
     costs = model.compute_period_costs(
@@ -93,8 +127,8 @@ def test_unknown_mcap_falls_through_to_fallback() -> None:
         as_of=date(2024, 1, 31),
     )
 
-    # Fallback default = 30 bps on the full $1M one-sided turnover.
-    assert costs["spread_impact"] == _PORTFOLIO_VALUE * 30.0 / 10_000.0
+    # Fallback default = 30 bps round trip; buying $1M is one side.
+    assert costs["spread_impact"] == pytest.approx(_PORTFOLIO_VALUE * 30.0 / 2 / 10_000.0)
 
 
 def test_commission_and_borrow_match_flat_model() -> None:

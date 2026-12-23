@@ -19,9 +19,9 @@ Two implementations:
 
 * :class:`LowVol252` — per-security parquet reads at signal-compute
   time. Simple; fine for SAMPLE_ROSTER scale.
-* :class:`LowVol252Prefetched` — eagerly loads the whole adjusted_close
-  panel once, computes a rolling 252-day std panel, and answers each
-  rebalance with a vectorised as-of lookup. Memory cost is the same
+* :class:`LowVol252Prefetched` — eagerly loads the adjusted_close panel
+  of the history it is given once, computes a rolling 252-day std panel,
+  and answers each rebalance with a vectorised as-of lookup. Memory cost is the same
   shape as :class:`Momentum12_1Prefetched`; the two signals can run
   side-by-side from independent panels at top-1000-universe scale
   (~30-50 MB each).
@@ -36,7 +36,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-from equity_research.data.ingestion.eodhd.storage import PricesStorage
+from equity_research.data.ingestion.eodhd.storage import PriceHistory, PricesStorage
 from equity_research.logging import get_logger
 
 _log = get_logger(__name__)
@@ -120,9 +120,9 @@ class LowVol252Prefetched:
     persisted in memory; a per-rebalance call is O(N_securities) array
     access.
 
-    The rolling std uses ``ddof=1``. NaN handling: missing bars (e.g.
-    securities listed mid-window) propagate to NaN in the rolling
-    output; downstream constructors drop NaN scores. We require at
+    The rolling std uses ``ddof=1``. NaN handling: a day without a bar
+    has no return but counts as one of the ``vol_window`` days; the next
+    return spans the gap. Downstream constructors drop NaN scores. We require at
     least :data:`_MIN_RETURNS_REQUIRED` non-NaN observations in the
     window before publishing a score — the rolling-std minimum samples
     setting enforces that.
@@ -130,18 +130,20 @@ class LowVol252Prefetched:
 
     def __init__(
         self,
-        storage: PricesStorage,
+        storage: PriceHistory,
         *,
         vol_window: int = _VOL_TRADING_DAYS,
         min_returns_required: int = _MIN_RETURNS_REQUIRED,
     ) -> None:
         self.vol_window = vol_window
         self.min_returns_required = min_returns_required
-        self._panel = self._build_panel(storage)
+        self._panel = storage.panel(pl.col("adjusted_close"))
         if self._panel.empty:
             self._vol_panel = pd.DataFrame()
         else:
-            returns = self._panel.pct_change()
+            # A return runs from the security's own previous bar. The panel also
+            # has days on which only others traded (US holidays, mostly).
+            returns = self._panel.ffill().pct_change().where(self._panel.notna())
             self._vol_panel = returns.rolling(
                 window=vol_window,
                 min_periods=min_returns_required,
@@ -151,34 +153,6 @@ class LowVol252Prefetched:
             n_securities=self._panel.shape[1] if not self._panel.empty else 0,
             n_dates=self._panel.shape[0] if not self._panel.empty else 0,
         )
-
-    @staticmethod
-    def _build_panel(storage: PricesStorage) -> pd.DataFrame:
-        prices_dir = storage._root / "prices_daily"
-        if not prices_dir.exists():
-            return pd.DataFrame()
-        frames: list[pd.DataFrame] = []
-        for year_dir in sorted(prices_dir.iterdir()):
-            if not year_dir.is_dir() or not year_dir.name.startswith("year="):
-                continue
-            file_path = year_dir / "prices.parquet"
-            if not file_path.exists():
-                continue
-            year_pl = pl.read_parquet(
-                file_path,
-                columns=["security_id", "date", "adjusted_close"],
-            )
-            frames.append(year_pl.to_pandas())
-        if not frames:
-            return pd.DataFrame()
-        long_df = pd.concat(frames, ignore_index=True)
-        long_df["date"] = pd.to_datetime(long_df["date"])
-        return long_df.pivot_table(
-            index="date",
-            columns="security_id",
-            values="adjusted_close",
-            aggfunc="last",
-        ).sort_index()
 
     def __call__(self, as_of: date, universe: set[int]) -> pd.Series:
         if not universe or self._vol_panel.empty:

@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     fred_api_key: str = ""
     fred_cache_dir: Path = Path("data/raw/fred")
 
+    # ----- Ken French data library -----
+    # UMD (momentum check) and RF (monthly risk-free rate used by the
+    # validation scripts). Public, no key; cached so reruns stay offline.
+    french_cache_dir: Path = Path("data/raw/french")
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

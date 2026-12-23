@@ -14,7 +14,9 @@ Conventions:
 * ``daily_total_returns`` is gross of costs by default; if the
   caller wants the cost-adjusted equity curve, the engine supplies
   ``daily_portfolio_value`` directly.
-* Annualisation factor is :data:`TRADING_DAYS_PER_YEAR` (252).
+* The series are daily and annualised by :data:`TRADING_DAYS_PER_YEAR`
+  (252), unless ``periods_per_year`` says otherwise: published factor
+  portfolios with a long history come as monthly returns.
 """
 
 from __future__ import annotations
@@ -52,7 +54,8 @@ class BacktestResults:
     * ``weights_history`` — DataFrame (one row per trading day) of
       drifted weights; one column per security_id.
     * ``turnover_per_rebalance`` — Series indexed by rebalance date,
-      one-sided turnover (sum of |new - old|).
+      traded notional as a fraction of NAV, buys and sells both
+      counted (sum of |new - old|; a full book swap is 2.0).
     * ``costs_per_rebalance`` — DataFrame indexed by rebalance date
       with columns ``spread_impact``, ``commission``, ``borrow``,
       ``total``.
@@ -68,6 +71,7 @@ class BacktestResults:
     weights_history: pd.DataFrame = field(default_factory=pd.DataFrame)
     turnover_per_rebalance: pd.Series = field(default_factory=lambda: pd.Series(dtype="float64"))
     costs_per_rebalance: pd.DataFrame = field(default_factory=pd.DataFrame)
+    periods_per_year: float = TRADING_DAYS_PER_YEAR
 
     # ----- return / risk metrics -----
 
@@ -83,7 +87,7 @@ class BacktestResults:
         n_days = len(self.daily_total_returns)
         if n_days <= 1:
             return 0.0
-        years = n_days / TRADING_DAYS_PER_YEAR
+        years = n_days / self.periods_per_year
         if years <= 0.0:
             return 0.0
         compound: float = (1.0 + self.daily_total_returns).prod()
@@ -95,7 +99,7 @@ class BacktestResults:
     def annualized_volatility(self) -> float:
         if len(self.daily_total_returns) < _MIN_SAMPLE_FOR_STD:
             return 0.0
-        return float(self.daily_total_returns.std(ddof=1) * sqrt(TRADING_DAYS_PER_YEAR))
+        return float(self.daily_total_returns.std(ddof=1) * sqrt(self.periods_per_year))
 
     @property
     def sharpe_ratio(self) -> float:
@@ -105,7 +109,7 @@ class BacktestResults:
         std = float(excess.std(ddof=1))
         if std == 0.0:
             return 0.0
-        return float(excess.mean()) / std * sqrt(TRADING_DAYS_PER_YEAR)
+        return float(excess.mean()) / std * sqrt(self.periods_per_year)
 
     @property
     def sortino_ratio(self) -> float:
@@ -118,7 +122,7 @@ class BacktestResults:
         downside_std = float(downside.std(ddof=1))
         if downside_std == 0.0:
             return 0.0
-        return float(excess.mean()) / downside_std * sqrt(TRADING_DAYS_PER_YEAR)
+        return float(excess.mean()) / downside_std * sqrt(self.periods_per_year)
 
     @property
     def max_drawdown(self) -> float:
@@ -161,7 +165,7 @@ class BacktestResults:
         n_days = len(self.daily_total_returns)
         if n_days == 0:
             return 0.0
-        rebalances_per_year = len(self.turnover_per_rebalance) * TRADING_DAYS_PER_YEAR / n_days
+        rebalances_per_year = len(self.turnover_per_rebalance) * self.periods_per_year / n_days
         return float(self.turnover_per_rebalance.mean()) * rebalances_per_year
 
     # ----- presentation -----

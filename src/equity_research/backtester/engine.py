@@ -8,8 +8,8 @@ Composes everything built in 5a, 5b, 5c-i, 5c-ii, 5c-iii-A and
    the cross-section of eligible securities.
 3. ``signal_fn(date, universe) -> pd.Series`` -> the per-security
    factor scores. Injected so the engine is signal-agnostic.
-4. ``PortfolioConstructor.construct(signal)`` from 5c-i -> target
-   weights.
+4. ``PortfolioConstructor.construct(signal, as_of=...)`` from 5c-i ->
+   target weights.
 5. ``TransactionCostModel.compute_period_costs(...)`` from 5c-ii ->
    spread + commission + borrow at the rebalance.
 6. ``compute_holding_period`` from 5c-iii-A -> daily portfolio
@@ -43,6 +43,7 @@ from equity_research.backtester.costs import CostModelProtocol
 from equity_research.backtester.rates import (
     RiskFreeRateProvider,
     daily_excess_returns,
+    daily_rates,
 )
 from equity_research.backtester.results import BacktestResults
 from equity_research.backtester.returns import (
@@ -106,6 +107,7 @@ class BacktestEngine:
         if not rebalance_dates:
             return BacktestResults()
 
+        rf_annual = self._deps.rate_provider.get_rates(start, end)
         portfolio_value = float(initial_capital)
         prev_universe: set[int] | None = None
         prev_weights = pd.Series(dtype="float64")
@@ -121,7 +123,7 @@ class BacktestEngine:
                 rebal_date, previous_universe=prev_universe
             )
             signal = self._deps.signal_fn(rebal_date, universe)
-            target_weights = self._deps.portfolio.construct(signal)
+            target_weights = self._deps.portfolio.construct(signal, as_of=rebal_date)
 
             traded_ids = target_weights.index.union(prev_weights.index)
             prices_at_rebal = self._prices_at(rebal_date, traded_ids)
@@ -147,7 +149,9 @@ class BacktestEngine:
             prices_window = self._prices_window(target_weights.index, rebal_date, period_end)
             if not prices_window.empty:
                 returns_period, weights_period = compute_holding_period(
-                    target_weights, prices_window
+                    target_weights,
+                    prices_window,
+                    cash_rate_daily=daily_rates(rf_annual, prices_window.index),
                 )
                 period_returns.append(returns_period)
                 period_weights_history.append(weights_period)
@@ -209,7 +213,6 @@ class BacktestEngine:
         else:
             daily_net = pd.Series(dtype="float64", name="portfolio_return")
 
-        rf_annual = self._deps.rate_provider.get_rates(start, end)
         excess = (
             daily_excess_returns(daily_net, rf_annual)
             if not daily_net.empty
@@ -297,11 +300,12 @@ class BacktestEngine:
         """Build the equity curve from gross daily returns, applying
         the cost mark on each rebalance date.
 
-        ``cost_marks[d]`` is the portfolio value *after* the costs of
-        the rebalance on ``d`` were deducted from the running equity
-        value coming into that day. We rebase the equity curve to
-        that mark on each rebalance date so the cumulative effect of
-        costs is visible in the line.
+        ``cost_marks[d]`` is the portfolio value at the close of ``d``
+        — the holding period that ends on ``d`` already compounded
+        ``d``'s return into it — after the costs of the rebalance on
+        ``d`` were deducted. We rebase the equity curve to that mark on
+        each rebalance date so the cumulative effect of costs is
+        visible in the line.
         """
         if returns.empty:
             return pd.Series(dtype="float64", name="portfolio_value")
@@ -310,12 +314,13 @@ class BacktestEngine:
         values: list[float] = []
         for ts, ret in returns.items():
             ts_date = ts.date() if hasattr(ts, "date") else ts
-            # Apply the cost mark on every rebalance date — including
-            # the very first day. Skipping the first rebalance loses
-            # its opening cost from the equity curve entirely.
+            running = running * (1.0 + float(ret))
+            # The mark already contains this day's return, so it
+            # replaces the compounded value rather than being
+            # compounded again. Applies on the very first day too, so
+            # the opening cost is not lost from the curve.
             if ts_date in cost_marks:
                 running = cost_marks[ts_date]
-            running = running * (1.0 + float(ret))
             values.append(running)
         return pd.Series(values, index=returns.index, name="portfolio_value", dtype="float64")
 

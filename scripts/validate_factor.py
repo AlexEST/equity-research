@@ -69,7 +69,7 @@ from equity_research.backtester.engine import (
     EngineDependencies,
     SignalFn,
 )
-from equity_research.backtester.rates import FlatRateProvider
+from equity_research.backtester.rates import MonthlyRateProvider
 from equity_research.backtester.results import BacktestResults
 from equity_research.backtester.scheduling import BacktestConfig
 from equity_research.config import get_settings
@@ -77,6 +77,7 @@ from equity_research.data.factors.french import FrenchDataFetcher
 from equity_research.data.factors.mcap_panel import MCapPanel
 from equity_research.data.ingestion.eodhd.storage import (
     PrefetchedPricesStorage,
+    PriceHistory,
     PricesStorage,
 )
 from equity_research.data.storage.models import Security, SecurityTicker
@@ -86,7 +87,7 @@ from equity_research.portfolio.base import PortfolioConstructor
 from equity_research.portfolio.decile import LongOnlyDecile, LongShortDecile
 from equity_research.signals.low_vol import LowVol252Prefetched
 from equity_research.signals.momentum import Momentum12_1Prefetched
-from equity_research.universe.data_access import UniverseDataReaderPrefetched
+from equity_research.universe.data_access import UniverseDataReaderPrefetched, price_scope
 from equity_research.universe.rules import (
     UniverseBuilder,
     UniverseConfig,
@@ -95,7 +96,6 @@ from equity_research.universe.rules import (
 _log = get_logger(__name__)
 
 _DEFAULT_OUTPUT_ROOT = Path("results")
-_RF_FALLBACK_ANNUAL = 0.025  # 2.5% if FRED is not configured
 _MIN_OBS_FOR_STD = 2
 _BPS_LEVELS: tuple[float, ...] = (5.0, 10.0, 20.0, 30.0)
 
@@ -212,7 +212,7 @@ def _build_cost_factory(
     *,
     mode: str,
     session: sa.orm.Session,
-    storage: PricesStorage,
+    prices: PriceHistory,
 ) -> CostModelFactory:
     """Return a zero-arg factory producing fresh cost-model instances.
 
@@ -235,7 +235,7 @@ def _build_cost_factory(
         return _flat
 
     if mode == "tiered":
-        panel = MCapPanel.build(session=session, storage=storage)
+        panel = MCapPanel.build(session=session, storage=prices)
         if panel.is_empty:
             raise RuntimeError(
                 "--cost-model tiered requested but the mcap panel is "
@@ -256,12 +256,12 @@ def _build_cost_factory(
     raise ValueError(f"Unknown --cost-model mode: {mode!r}")
 
 
-def _build_signal(factor: FactorSpec, storage: PricesStorage) -> SignalFn:
+def _build_signal(factor: FactorSpec, prices: PriceHistory) -> SignalFn:
     """Construct the prefetched signal for the chosen factor."""
     if factor.name == "momentum":
-        return Momentum12_1Prefetched(storage=storage)
+        return Momentum12_1Prefetched(storage=prices)
     if factor.name == "low_vol":
-        return LowVol252Prefetched(storage=storage)
+        return LowVol252Prefetched(storage=prices)
     raise ValueError(f"Unknown factor: {factor.name!r}")
 
 
@@ -325,14 +325,13 @@ def main(argv: list[str] | None = None) -> int:
     _log.info("validate.factor", factor=factor.name)
 
     settings = get_settings()
-    storage = PricesStorage(settings.parquet_dir)
-    # Prefetched adapter avoids the per-rebalance per-security
-    # parquet open: with 2 variants x 5 backtests x 180 rebalances
-    # x ~100..200 weights x 17 year files = millions of parquet
-    # opens, the unwrapped storage runs for hours. The adapter
-    # loads everything once (~500 MB) and answers from memory.
-    cached_storage = PrefetchedPricesStorage(storage)
-    _log.info("validate.prices_cached", n_securities=cached_storage.n_cached)
+
+    # Monthly 1-month T-bill from the Ken French library: drives the
+    # engine's excess returns and the CAPM regressions below. No
+    # fallback — a run without a real RF would misstate every Sharpe.
+    rf = MonthlyRateProvider(
+        FrenchDataFetcher(cache_dir=settings.french_cache_dir).fetch_rf_monthly()
+    )
 
     # Top-1000 by mcap with a 10% Russell-style buffer band: members
     # who drop just below the cutoff stay in to suppress noise-driven
@@ -383,13 +382,24 @@ def main(argv: list[str] | None = None) -> int:
     ]
 
     with session_scope() as session:
+        prices = PriceHistory(
+            settings.parquet_dir, price_scope(session, universe_config, args.start)
+        )
+        # Prefetched adapter avoids the per-rebalance per-security
+        # parquet open: with 2 variants x 5 backtests x 180 rebalances
+        # x ~100..200 weights x 17 year files = millions of parquet
+        # opens, the unwrapped storage runs for hours. The adapter
+        # loads the prices in scope once and answers from memory.
+        cached_storage = PrefetchedPricesStorage(prices)
+        _log.info("validate.prices_cached", n_securities=cached_storage.n_cached)
+
         # Shared across variants: builder (universe membership is
         # variant-agnostic), signal (depends only on prices), SPY.
         builder = UniverseBuilder(
             config=universe_config,
-            data=UniverseDataReaderPrefetched(session, storage),
+            data=UniverseDataReaderPrefetched(session, prices),
         )
-        signal = _build_signal(factor, storage)
+        signal = _build_signal(factor, prices)
 
         # Mcap panel for the tiered cost model — built once and
         # captured by the closure below. With --cost-model flat we
@@ -397,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
         cost_factory = _build_cost_factory(
             mode=args.cost_model,
             session=session,
-            storage=storage,
+            prices=prices,
         )
 
         artifacts: list[VariantArtifacts] = []
@@ -411,6 +421,7 @@ def main(argv: list[str] | None = None) -> int:
                 cached_storage=cached_storage,
                 cost_factory=cost_factory,
                 run_cost_sensitivity=(args.cost_model == "flat"),
+                rf=rf,
                 args=args,
             )
             artifacts.append(arts)
@@ -421,7 +432,9 @@ def main(argv: list[str] | None = None) -> int:
         universe_sizes = _universe_sizes(
             builder, artifacts[0].main_results
         )
-        spy_returns = _spy_daily_returns(session, storage, args.start, args.end)
+        spy_returns = _spy_daily_returns(
+            session, PricesStorage(settings.parquet_dir), args.start, args.end
+        )
 
     # French UMD ----------------------------------------------------------
     # Momentum factor: pull the French UMD monthly series and compute
@@ -431,9 +444,8 @@ def main(argv: list[str] | None = None) -> int:
     # comparison via MTUM / USMV.
     umd_monthly = pd.Series(dtype="float64", name="umd")
     if factor.has_umd_analysis:
-        french_dir = _french_cache_dir(settings)
         try:
-            umd_monthly = FrenchDataFetcher(cache_dir=french_dir).fetch_umd_monthly()
+            umd_monthly = FrenchDataFetcher(cache_dir=settings.french_cache_dir).fetch_umd_monthly()
         except Exception as exc:  # vendor / network / parser failure
             _log.warning("validate.french.fetch_failed", error=str(exc))
 
@@ -443,14 +455,14 @@ def main(argv: list[str] | None = None) -> int:
                 arts.main_results.daily_total_returns,
                 spy_returns,
                 umd_monthly,
-                rf_annual=_RF_FALLBACK_ANNUAL,
+                rf=rf,
             )
         else:
             # Compute SPY beta + alpha only; UMD raw/residual stay NaN.
             arts.umd_analysis = _strategy_market_only(
                 arts.main_results.daily_total_returns,
                 spy_returns,
-                rf_annual=_RF_FALLBACK_ANNUAL,
+                rf=rf,
             )
 
     # Plots + reports ----------------------------------------------------
@@ -468,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
                 spy_returns=spy_returns,
                 umd_monthly=umd_monthly,
                 universe_sizes=universe_sizes,
+                rf=rf,
                 args=args,
                 universe_config=universe_config,
             ),
@@ -484,6 +497,7 @@ def main(argv: list[str] | None = None) -> int:
             long_only=long_only,
             long_short=long_short,
             spy_returns=spy_returns,
+            rf=rf,
             args=args,
         ),
         encoding="utf-8",
@@ -504,6 +518,7 @@ def _run_variant(
     cached_storage: PrefetchedPricesStorage,
     cost_factory: CostModelFactory,
     run_cost_sensitivity: bool,
+    rf: MonthlyRateProvider,
     args: argparse.Namespace,
 ) -> VariantArtifacts:
     """Run the main backtest + cost sensitivity for one variant.
@@ -516,7 +531,7 @@ def _run_variant(
         universe_builder=builder,
         portfolio=spec.constructor,
         cost_model=cost_factory(),
-        rate_provider=FlatRateProvider(annual_rate=_RF_FALLBACK_ANNUAL),
+        rate_provider=rf,
         prices_storage=cached_storage,
         signal_fn=signal,
     )
@@ -655,7 +670,7 @@ def _strategy_umd_analysis(
     spy_daily: pd.Series,
     umd_monthly: pd.Series,
     *,
-    rf_annual: float,
+    rf: MonthlyRateProvider,
 ) -> UmdAnalysis:
     """Compute raw and CAPM-residual correlations against UMD.
 
@@ -702,7 +717,7 @@ def _strategy_umd_analysis(
     if len(aligned) < _MIN_OBS_FOR_STD:
         return nan
 
-    rf_monthly = rf_annual / 12.0
+    rf_monthly = rf.monthly_on(pd.DatetimeIndex(aligned.index))
     strat_excess = aligned["strategy"] - rf_monthly
     market_excess = aligned["market"] - rf_monthly
 
@@ -762,7 +777,7 @@ def _strategy_market_only(
     strategy_daily: pd.Series,
     spy_daily: pd.Series,
     *,
-    rf_annual: float,
+    rf: MonthlyRateProvider,
 ) -> UmdAnalysis:
     """Compute CAPM beta + alpha vs SPY only.
 
@@ -784,7 +799,7 @@ def _strategy_market_only(
     )
     if len(aligned) < _MIN_OBS_FOR_STD:
         return nan
-    rf_monthly = rf_annual / 12.0
+    rf_monthly = rf.monthly_on(pd.DatetimeIndex(aligned.index))
     strat_excess = aligned["strategy"] - rf_monthly
     market_excess = aligned["market"] - rf_monthly
     market_var = float(market_excess.var(ddof=1))
@@ -908,6 +923,22 @@ def _yearly_sharpe(returns: pd.Series) -> pd.DataFrame:
 # ----- report ------------------------------------------------------------
 
 
+def _costs_description(cost_model: str) -> str:
+    """Report header line for the cost model the run actually used."""
+    if cost_model == "tiered":
+        tiered = MCapTieredCostConfig()
+        tiers = " / ".join(f"{t.bps_round_trip:g}" for t in tiered.tiers)
+        return (
+            f"mcap-tiered `MCapTieredCostConfig` ({tiers} bps round-trip by mcap tier, "
+            f"{tiered.short_borrow_bps_annual:g} bps annual short borrow)"
+        )
+    flat = TransactionCostConfig()
+    return (
+        f"flat `TransactionCostConfig` ({flat.cost_bps_round_trip:g} bps round-trip, "
+        f"{flat.short_borrow_bps_annual:g} bps annual short borrow)"
+    )
+
+
 def _render_report(
     *,
     factor: FactorSpec,
@@ -916,11 +947,13 @@ def _render_report(
     spy_returns: pd.Series,
     umd_monthly: pd.Series,
     universe_sizes: pd.Series,
+    rf: MonthlyRateProvider,
     args: argparse.Namespace,
     universe_config: UniverseConfig,
 ) -> str:
     spec = arts.spec
     main_results = arts.main_results
+    rf_mean_annual = float(rf.get_rates(args.start, args.end).mean())
 
     yearly = _yearly_sharpe(main_results.daily_total_returns)
     yearly_md = yearly.to_markdown(floatfmt=".4f") if not yearly.empty else "_(no data)_"
@@ -943,7 +976,7 @@ def _render_report(
 **Initial capital:** {args.initial_capital:,.0f}
 **Rebalance:** monthly
 **Universe rule:** custom (see below)
-**Costs:** default `TransactionCostConfig` (10 bps round-trip, 50 bps annual short borrow)
+**Costs:** {_costs_description(args.cost_model)}
 
 {exposure_line}
 
@@ -1013,8 +1046,8 @@ Raw counts also exported to `universe_sizes.csv` alongside this report.
 * Universe loader: EODHD `/exchange-symbol-list/US` (active + delisted)
 * Prices: EODHD `/eod`, `/splits`, `/div` per ticker (vendor
   adjusted_close persisted; self-recompute deferred to Phase 2)
-* Risk-free rate: flat {_RF_FALLBACK_ANNUAL:.2%} (FRED not configured
-  in this run)
+* Risk-free rate: Ken French `RF` (1-month T-bill, monthly), mean
+  {rf_mean_annual:.2%} p.a. over the window
 * SPY benchmark: EODHD `/eod` for SPY; loaded as a non-universe security
 
 ## What is intentionally not in this report
@@ -1312,6 +1345,7 @@ def _render_combined_summary(
     long_only: VariantArtifacts,
     long_short: VariantArtifacts,
     spy_returns: pd.Series,
+    rf: MonthlyRateProvider,
     args: argparse.Namespace,
 ) -> str:
     """Cross-variant interpretation: beta-vs-alpha split, factor
@@ -1334,13 +1368,13 @@ def _render_combined_summary(
     lo_ann = long_only.main_results.annualized_return
     ls_ann = long_short.main_results.annualized_return
     beta = long_only.umd_analysis.market_beta
-    rf = _RF_FALLBACK_ANNUAL
+    rf_ann = float(rf.get_rates(args.start, args.end).mean())
 
     # Approximate beta-vs-alpha split for the long-only headline.
     # Treat SPY excess return as the market premium proxy.
     if pd.notna(beta) and pd.notna(spy_ann):
-        market_premium_ann = spy_ann - rf
-        beta_contribution = beta * market_premium_ann + rf
+        market_premium_ann = spy_ann - rf_ann
+        beta_contribution = beta * market_premium_ann + rf_ann
         alpha_contribution = lo_ann - beta_contribution
     else:
         beta_contribution = float("nan")
@@ -1351,8 +1385,8 @@ def _render_combined_summary(
     nan = float("nan")
     beta_pct = (beta_contribution / lo_ann * 100.0) if lo_ann != 0 else nan
     alpha_pct = (alpha_contribution / lo_ann * 100.0) if lo_ann != 0 else nan
-    market_premium_excess = spy_ann - rf if pd.notna(spy_ann) else nan
-    beta_excess_contribution = beta_contribution - rf if pd.notna(beta_contribution) else nan
+    market_premium_excess = spy_ann - rf_ann if pd.notna(spy_ann) else nan
+    beta_excess_contribution = beta_contribution - rf_ann if pd.notna(beta_contribution) else nan
 
     # Factor-presence check: only meaningful when we have a UMD
     # series to correlate against. For other factors, just gate on
@@ -1399,7 +1433,7 @@ CAPM regression on monthly returns: ``long_only_excess = alpha + beta * SPY_exce
 
 | Source | Annualised contribution |
 | --- | ---: |
-| Risk-free rate | {rf:+.2%} |
+| Risk-free rate (mean) | {rf_ann:+.2%} |
 | Beta x premium ({beta:+.2f} x {market_premium_excess:+.2%}) | {beta_excess_contribution:+.2%} |
 | **Beta-driven total ({beta:+.2f} beta)** | **{beta_contribution:+.2%}** |
 | Alpha (residual) | {alpha_contribution:+.2%} |
@@ -1474,15 +1508,6 @@ book the long-short is the cleaner factor exposure.
 * No allocation sizing recommendations; sizing depends on the
   allocator's risk budget and is out of scope for a factor study.
 """
-
-
-# ----- French / SPY paths ------------------------------------------------
-
-
-def _french_cache_dir(settings: object) -> Path:
-    """Use the same data/raw root as other vendor caches."""
-    parquet_dir = getattr(settings, "parquet_dir", Path("data/parquet"))
-    return Path(parquet_dir).parent / "raw" / "french"
 
 
 # ----- CLI ---------------------------------------------------------------

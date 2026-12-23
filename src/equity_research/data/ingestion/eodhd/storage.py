@@ -23,8 +23,12 @@ table, parquet handles its own atomicity at the file level.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import polars as pl
 
 PRICES_SCHEMA = pl.Schema(
@@ -46,15 +50,96 @@ def _empty_frame() -> pl.DataFrame:
     return pl.DataFrame(schema=PRICES_SCHEMA)
 
 
-class PricesStorage:
-    """Reader/writer for year-partitioned parquet bars.
+@dataclass(frozen=True, slots=True)
+class PriceScope:
+    """The part of the store that is needed. No ``security_ids`` means all of them."""
+
+    first_year: int
+    security_ids: frozenset[int] | None = None
+
+
+class PriceHistory:
+    """The stored bars, read-only, narrowed to a scope if one is given.
+
+    It cannot write on purpose: a year file rewritten from a narrowed
+    read would lose every security outside the scope.
+    """
+
+    def __init__(self, root: Path, scope: PriceScope | None = None) -> None:
+        self._root = Path(root)
+        self._scope = scope
+
+    def scan_years(self) -> Iterator[pl.LazyFrame]:
+        """The bars in scope, one lazy frame per year file."""
+        for path in self._year_files(self._scope.first_year if self._scope else None):
+            yield self._securities_in_scope(pl.scan_parquet(path, hive_partitioning=False))
+
+    def panel(self, value: pl.Expr) -> pd.DataFrame:
+        """``value`` as a date x security table with a row for every trading day.
+
+        A day on which only securities outside the scope traded keeps
+        its row, left empty: the look-back windows count rows.
+        """
+        columns = (pl.col("security_id"), pl.col("date"), value.alias("value"))
+        years = [year.select(columns).collect() for year in self.scan_years()]
+        if not years:
+            return pd.DataFrame()
+        bars = pl.concat(years).to_pandas()
+        bars["date"] = pd.to_datetime(bars["date"])
+        by_day = bars.pivot_table(
+            index="date", columns="security_id", values="value", aggfunc="last"
+        )
+        return by_day.reindex(self._trading_days())
+
+    def first_bar_dates(self) -> dict[int, date]:
+        """First bar of each security in scope, also when it lies before the first year."""
+        files = self._year_files()
+        if not files:
+            return {}
+        bars = self._securities_in_scope(pl.scan_parquet(files, hive_partitioning=False))
+        first_bars = bars.group_by("security_id").agg(pl.col("date").min())
+        return dict(first_bars.collect(engine="streaming").iter_rows())
+
+    # ----- internals -----
+
+    def _year_files(self, first_year: int | None = None) -> list[Path]:
+        """Existing year files in order.
+
+        Walks the directories rather than using a glob pattern:
+        ``pl.scan_parquet`` glob handling on Windows treats forward and
+        back slashes inconsistently.
+        """
+        prices_dir = self._root / "prices_daily"
+        if not prices_dir.exists():
+            return []
+        return [
+            year_dir / "prices.parquet"
+            for year_dir in sorted(prices_dir.glob("year=*"))
+            if (first_year is None or int(year_dir.name.removeprefix("year=")) >= first_year)
+            and (year_dir / "prices.parquet").exists()
+        ]
+
+    def _securities_in_scope(self, bars: pl.LazyFrame) -> pl.LazyFrame:
+        if self._scope is None or self._scope.security_ids is None:
+            return bars
+        return bars.filter(pl.col("security_id").is_in(list(self._scope.security_ids)))
+
+    def _trading_days(self) -> pd.DatetimeIndex:
+        files = self._year_files(self._scope.first_year if self._scope else None)
+        bars = pl.scan_parquet(files, hive_partitioning=False)
+        days = bars.select(pl.col("date").unique().sort()).collect()
+        return pd.DatetimeIndex(days["date"].to_pandas(), name="date")
+
+
+class PricesStorage(PriceHistory):
+    """Reader/writer for year-partitioned parquet bars; always the whole store.
 
     All methods are pure with respect to disk: no in-memory cache
     between calls, so a follow-up reader sees the freshest write.
     """
 
     def __init__(self, root: Path) -> None:
-        self._root = Path(root)
+        super().__init__(root)
 
     # ----- paths -----
 
@@ -73,27 +158,12 @@ class PricesStorage:
         """Read the full history for one security across all year files.
 
         Returns an empty frame if the security has no rows on disk.
-
-        Walks year directories explicitly rather than relying on a glob
-        pattern: ``pl.scan_parquet`` glob handling on Windows treats
-        forward and back slashes inconsistently, and the file count
-        per security stays small enough that the per-file read cost is
-        negligible.
         """
-        prices_dir = self._root / "prices_daily"
-        if not prices_dir.exists():
-            return _empty_frame()
-        frames: list[pl.DataFrame] = []
-        for year_dir in sorted(prices_dir.iterdir()):
-            if not year_dir.is_dir() or not year_dir.name.startswith("year="):
-                continue
-            file_path = year_dir / "prices.parquet"
-            if not file_path.exists():
-                continue
-            year_frame = pl.read_parquet(file_path)
-            year_frame = year_frame.filter(pl.col("security_id") == security_id)
-            if year_frame.height > 0:
-                frames.append(year_frame)
+        years = (
+            year.filter(pl.col("security_id") == security_id).collect()
+            for year in self.scan_years()
+        )
+        frames = [bars for bars in years if bars.height > 0]
         if not frames:
             return _empty_frame()
         return pl.concat(frames, how="vertical").sort("date")
@@ -169,9 +239,10 @@ class PrefetchedPricesStorage:
     ``security_id`` (the engine reads it from ``_prices_at`` and
     ``_prices_window`` once per rebalance per traded security). At
     full-universe scale (~7k securities x 180 rebalances) the
-    per-call parquet open dominates wall time; preloading all years
-    once trades ~500 MB of memory for two orders of magnitude
-    fewer file opens.
+    per-call parquet open dominates wall time; preloading trades
+    memory for two orders of magnitude fewer file opens. Give it a
+    :class:`PriceHistory` narrowed to the backtest: the whole store
+    is 25M bars.
 
     The interface is intentionally narrow: only ``read_security`` is
     implemented because that is what the engine and signal layer
@@ -179,22 +250,13 @@ class PrefetchedPricesStorage:
     read-only and meant for backtest runs.
     """
 
-    def __init__(self, source: PricesStorage) -> None:
+    def __init__(self, source: PriceHistory) -> None:
         self._cache: dict[int, pl.DataFrame] = {}
-        prices_dir = source._root / "prices_daily"
-        if not prices_dir.exists():
-            return
         # Streaming concat: read each year file once, append to the
         # per-security list, concat at the end.
         per_sid_parts: dict[int, list[pl.DataFrame]] = {}
-        for year_dir in sorted(prices_dir.iterdir()):
-            if not year_dir.is_dir() or not year_dir.name.startswith("year="):
-                continue
-            file_path = year_dir / "prices.parquet"
-            if not file_path.exists():
-                continue
-            year_pl = pl.read_parquet(file_path)
-            for (sid_value,), group in year_pl.group_by(["security_id"]):
+        for year in source.scan_years():
+            for (sid_value,), group in year.collect().group_by(["security_id"]):
                 per_sid_parts.setdefault(int(sid_value), []).append(group)
         for sid, parts in per_sid_parts.items():
             self._cache[sid] = pl.concat(parts, how="vertical").sort("date")
@@ -210,4 +272,10 @@ class PrefetchedPricesStorage:
         return len(self._cache)
 
 
-__all__ = ["PRICES_SCHEMA", "PrefetchedPricesStorage", "PricesStorage"]
+__all__ = [
+    "PRICES_SCHEMA",
+    "PrefetchedPricesStorage",
+    "PriceHistory",
+    "PriceScope",
+    "PricesStorage",
+]
