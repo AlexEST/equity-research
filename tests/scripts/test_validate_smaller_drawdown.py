@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from scripts.validate_smaller_drawdown import build_portfolios, compare, load_market
+from scripts.validate_smaller_drawdown import (
+    build_portfolios,
+    compare,
+    index_with_t_bills,
+    load_market,
+)
 from scripts.validate_timing import Market
 
 from equity_research.data.factors.french import FrenchDataFetcher
@@ -55,6 +60,16 @@ def test_the_goal_needs_the_sharpe_and_a_smaller_drawdown(
 
     assert [c.meets_goal for c in by_period] == [meets_goal] * 3
     assert [c.is_close for c in by_period] == [is_close] * 3
+
+
+def test_t_bills_buy_a_smaller_drawdown_with_return_and_not_with_sharpe() -> None:
+    market = Market(spy=_index(), cash=_CASH)
+
+    full, half = (index_with_t_bills(market, share)["1994-2013"] for share in (1.0, 0.5))
+
+    assert half.sharpe_ratio == pytest.approx(full.sharpe_ratio)
+    assert full.max_drawdown < half.max_drawdown < 0.0
+    assert half.annualized_return < full.annualized_return
 
 
 def test_each_month_of_cash_adds_up_to_the_published_t_bill_return(tmp_path: Path) -> None:

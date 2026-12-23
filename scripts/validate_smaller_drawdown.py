@@ -32,6 +32,10 @@ Until 1952 the exchange also traded on Saturdays; yearly figures use the
 real number of sessions, but the volatility rules keep 252 a year, so
 they invest up to 8% more in those years than their target implies.
 
+Added after the first run, as description only: the whole history in one
+row per portfolio, and the index with a fixed share in T-bills. Neither
+counts towards the goal.
+
 Output: ``results/smaller_drawdown/smaller_drawdown.md``.
 """
 
@@ -39,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,14 +81,17 @@ _BORROWING_SPREAD_PER_YEAR = 0.01
 _ROUND_TRIP_BPS = TransactionCostConfig().cost_bps_round_trip
 
 _CLOSE_RETURN_GAP = 0.01
+_INDEX_SHARES = (1.0, 0.9, 0.8, 0.7, 0.6)
 _BOOTSTRAP_SEED = 20261223
 _DAYS_PER_YEAR = 365.25
 
-_PERIODS: dict[str, tuple[str | None, str | None]] = {
+type Periods = dict[str, tuple[str | None, str | None]]
+_PERIODS: Periods = {
     "Before 1994": (None, "1993-12-31"),
     "1994-2013": ("1994-01-01", "2013-12-31"),
     "From 2014 on": ("2014-01-01", None),
 }
+_WHOLE_HISTORY: Periods = {"Whole history": (None, None)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,10 +144,12 @@ def build_portfolios(index: pd.Series, bonds: pd.Series, cash: pd.Series) -> dic
     }
 
 
-def compare(name: str, returns: pd.Series, market: Market) -> list[Comparison]:
+def compare(
+    name: str, returns: pd.Series, market: Market, periods: Periods = _PERIODS
+) -> list[Comparison]:
     """``returns`` against the index on the same days, period by period."""
     comparisons = []
-    for period, (start, end) in _PERIODS.items():
+    for period, (start, end) in periods.items():
         portfolio = _measure(returns.truncate(start, end), market.cash)
         index = _measure(market.spy.loc[portfolio.daily_total_returns.index], market.cash)
         comparisons.append(
@@ -153,6 +163,15 @@ def compare(name: str, returns: pd.Series, market: Market) -> list[Comparison]:
             )
         )
     return comparisons
+
+
+def index_with_t_bills(market: Market, index_share: float) -> dict[str, BacktestResults]:
+    """The index with the rest in T-bills, reset daily, by period."""
+    mix = (index_share * market.spy + (1.0 - index_share) * market.cash).truncate(_FIRST_TIMED_DAY)
+    return {
+        period: _measure(mix.truncate(start, end), market.cash)
+        for period, (start, end) in _PERIODS.items()
+    }
 
 
 def _timed(decisions: pd.Series, market: Market) -> pd.Series:
@@ -204,9 +223,14 @@ def main(argv: list[str] | None = None) -> int:
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     report_path = args.output_dir / "smaller_drawdown.md"
+    tested = [compare(name, returns, market) for name, returns in portfolios.items()]
+    whole = [
+        comparison
+        for name, returns in portfolios.items()
+        for comparison in compare(name, returns, market, _WHOLE_HISTORY)
+    ]
     report_path.write_text(
-        _render_report([compare(name, returns, market) for name, returns in portfolios.items()]),
-        encoding="utf-8",
+        "\n".join([*_render_test(tested), *_render_description(whole, market)]), encoding="utf-8"
     )
     print(f"Smaller-drawdown report written to {report_path}")
     return 0
@@ -215,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
 # ----- report ------------------------------------------------------------
 
 
-def _render_report(by_portfolio: list[list[Comparison]]) -> str:
+def _render_test(by_portfolio: list[list[Comparison]]) -> list[str]:
     passed = [periods[0].name for periods in by_portfolio if all(c.meets_goal for c in periods)]
     in_full = [
         periods[0].name
@@ -241,16 +265,42 @@ def _render_report(by_portfolio: list[list[Comparison]]) -> str:
         "",
     ]
     for same_period in zip(*by_portfolio, strict=True):
-        lines += [
-            f"## {same_period[0].period}",
-            "",
-            "| Portfolio | From | To | Return p.a. | Vol | Sharpe | Max DD | Mix DD "
-            "| Sharpe difference | Goal | Return close |",
-            "|---|---|---|---|---|---|---|---|---|---|---|",
-            *(_row(comparison) for comparison in same_period),
-            "",
-        ]
-    return "\n".join(lines)
+        lines += [f"## {same_period[0].period}", "", *_table(same_period)]
+    return lines
+
+
+def _render_description(whole: list[Comparison], market: Market) -> list[str]:
+    lines = [
+        "## Whole history",
+        "",
+        "Added after the first run; not part of the test.",
+        "",
+        *_table(whole),
+        "## The index with T-bills",
+        "",
+        "Added after the first run; not part of the test. Return a year and max drawdown.",
+        "The Sharpe is the index's own at every share.",
+        "",
+        f"| Index share | {' | '.join(_PERIODS)} |",
+        "|---|" + "---|" * len(_PERIODS),
+    ]
+    for share in _INDEX_SHARES:
+        cells = (
+            f"{mix.annualized_return:.2%}, {mix.max_drawdown:.1%}"
+            for mix in index_with_t_bills(market, share).values()
+        )
+        lines.append(f"| {share:.0%} | {' | '.join(cells)} |")
+    return [*lines, ""]
+
+
+def _table(comparisons: Iterable[Comparison]) -> list[str]:
+    return [
+        "| Portfolio | From | To | Return p.a. | Vol | Sharpe | Max DD | Mix DD "
+        "| Sharpe difference | Goal | Return close |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+        *(_row(comparison) for comparison in comparisons),
+        "",
+    ]
 
 
 def _row(comparison: Comparison) -> str:
