@@ -1,25 +1,32 @@
 # equity-research
 
 Personal systematic equity factor research platform for cross-sectional
-US equity strategies. PIT-correct bitemporal data layer, survivorship-
-free universe, EDGAR-sourced fundamentals, and an explicit-cost
-backtester. Built single-user, research-grade.
+US equity strategies. PIT-correct bitemporal data layer, EDGAR-sourced
+fundamentals, and an explicit-cost backtester. Built single-user,
+research-grade.
 
 **Status:** platform complete (data layer + backtester + walk-forward
 + reporting); first research cycle is closed — see
 [Research findings](#research-findings) below for the honest summary.
 
+> **Known limit: survivorship bias.** The database lists 16,319 delisted
+> securities, but holds no prices for them. Every backtest on our own data
+> covers only the 6,684 securities that were still listed when the prices
+> were loaded, so long-only results are, if anything, too flattering. The
+> Ken French library, which includes delisted companies, serves as the
+> [cross-check](#do-the-ideas-hold-once-delisted-companies-are-counted).
+
 > **Not** a fund product. Priority: data integrity (point-in-time
-> correctness, survivorship-bias-free, realistic costs) over feature
-> breadth. A clean negative result is treated as a successful research
-> output, not a problem to engineer around.
+> correctness, realistic costs) over feature breadth. A clean negative
+> result is treated as a successful research output, not a problem to
+> engineer around.
 
 ## Design principles
 
 - **Data integrity > feature richness.** Better to support fewer factors correctly than many with hidden bugs.
 - **Bitemporal storage.** Every fact has both an effective date (when it applies to) and a knowable date (when it was first available). Fundamentals use SEC filing dates, not period-end dates.
 - **As-reported by default.** Restatements are kept but not used in backtests unless explicitly requested.
-- **No look-ahead, no survivorship bias** at the data layer, enforced by point-in-time query APIs.
+- **No look-ahead** at the data layer, enforced by point-in-time query APIs. Survivorship bias is not solved; see the known limit above.
 
 ## Build order
 
@@ -31,7 +38,7 @@ tests and a brief design doc.
 | 1 | Project bootstrap (tooling, package skeleton, logging/config) | done |
 | 2 | PostgreSQL schema + migrations (bitemporal fundamentals, securities, corporate actions, universe membership) | done |
 | 3 | SEC EDGAR fundamentals ingestion (rate-limited, point-in-time) | done |
-| 4 | EODHD daily prices + corporate actions + survivorship-free universe + sanity reports | done |
+| 4 | EODHD security list (active + delisted), daily prices + corporate actions (active only), sanity reports | done |
 | 5a | Universe construction (criteria + optional top-N + Russell-style buffer band) | done |
 | 5b | Rebalance scheduling (NYSE calendar; daily/weekly/monthly/quarterly) | done |
 | 5c-i | Portfolio constructors (LongOnlyDecile, LongShortDecile) | done |
@@ -272,7 +279,7 @@ uv run mypy                            # types (strict)
 # .env: set EDGAR_USER_AGENT to a real "Org Name contact@example.com" string
 # (SEC requires identifying contact info on every request).
 
-# 1. EODHD: load the survivorship-free US universe (NYSE / NASDAQ / AMEX,
+# 1. EODHD: load the list of US securities (NYSE / NASDAQ / AMEX,
 #    common + preferred, active + delisted).
 uv run python -m scripts.ingest_eodhd --mode universe
 
