@@ -25,14 +25,13 @@ the issuer told the public until the next filing.
 from __future__ import annotations
 
 from datetime import date
-from pathlib import Path
 
 import pandas as pd
 import polars as pl
 from sqlalchemy.orm import Session
 
 from equity_research.data.access.share_counts import load_share_counts
-from equity_research.data.ingestion.eodhd.storage import PricesStorage
+from equity_research.data.ingestion.eodhd.storage import PriceHistory
 from equity_research.logging import get_logger
 
 _log = get_logger(__name__)
@@ -81,7 +80,7 @@ class MCapPanel:
         cls,
         *,
         session: Session,
-        storage: PricesStorage,
+        storage: PriceHistory,
     ) -> MCapPanel:
         """Construct the panel from Postgres facts + parquet prices.
 
@@ -93,7 +92,7 @@ class MCapPanel:
         if share_counts.empty:
             _log.warning("mcap_panel.no_shares_facts")
             return cls(pd.DataFrame())
-        close_panel = _build_close_panel(storage)
+        close_panel = storage.panel(pl.col("close"))
         if close_panel.empty:
             _log.warning("mcap_panel.no_prices_panel")
             return cls(pd.DataFrame())
@@ -122,36 +121,6 @@ class MCapPanel:
         priced_and_counted = closes.columns.intersection(in_force.columns)
         last_close = closes[priced_and_counted].astype("float64").ffill()
         return cls(last_close * in_force[priced_and_counted])
-
-
-def _build_close_panel(storage: PricesStorage) -> pd.DataFrame:
-    """Same shape as :class:`UniverseDataReaderPrefetched._build_panels`
-    but reads only the raw ``close`` column (mcap uses raw close)."""
-    prices_dir = Path(storage._root) / "prices_daily"
-    if not prices_dir.exists():
-        return pd.DataFrame()
-    frames: list[pd.DataFrame] = []
-    for year_dir in sorted(prices_dir.iterdir()):
-        if not year_dir.is_dir() or not year_dir.name.startswith("year="):
-            continue
-        file_path = year_dir / "prices.parquet"
-        if not file_path.exists():
-            continue
-        year_pl = pl.read_parquet(
-            file_path,
-            columns=["security_id", "date", "close"],
-        )
-        frames.append(year_pl.to_pandas())
-    if not frames:
-        return pd.DataFrame()
-    long_df = pd.concat(frames, ignore_index=True)
-    long_df["date"] = pd.to_datetime(long_df["date"])
-    return long_df.pivot_table(
-        index="date",
-        columns="security_id",
-        values="close",
-        aggfunc="last",
-    ).sort_index()
 
 
 __all__ = ["MCapPanel"]

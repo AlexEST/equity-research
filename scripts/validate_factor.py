@@ -77,6 +77,7 @@ from equity_research.data.factors.french import FrenchDataFetcher
 from equity_research.data.factors.mcap_panel import MCapPanel
 from equity_research.data.ingestion.eodhd.storage import (
     PrefetchedPricesStorage,
+    PriceHistory,
     PricesStorage,
 )
 from equity_research.data.storage.models import Security, SecurityTicker
@@ -86,7 +87,7 @@ from equity_research.portfolio.base import PortfolioConstructor
 from equity_research.portfolio.decile import LongOnlyDecile, LongShortDecile
 from equity_research.signals.low_vol import LowVol252Prefetched
 from equity_research.signals.momentum import Momentum12_1Prefetched
-from equity_research.universe.data_access import UniverseDataReaderPrefetched
+from equity_research.universe.data_access import UniverseDataReaderPrefetched, price_scope
 from equity_research.universe.rules import (
     UniverseBuilder,
     UniverseConfig,
@@ -211,7 +212,7 @@ def _build_cost_factory(
     *,
     mode: str,
     session: sa.orm.Session,
-    storage: PricesStorage,
+    prices: PriceHistory,
 ) -> CostModelFactory:
     """Return a zero-arg factory producing fresh cost-model instances.
 
@@ -234,7 +235,7 @@ def _build_cost_factory(
         return _flat
 
     if mode == "tiered":
-        panel = MCapPanel.build(session=session, storage=storage)
+        panel = MCapPanel.build(session=session, storage=prices)
         if panel.is_empty:
             raise RuntimeError(
                 "--cost-model tiered requested but the mcap panel is "
@@ -255,12 +256,12 @@ def _build_cost_factory(
     raise ValueError(f"Unknown --cost-model mode: {mode!r}")
 
 
-def _build_signal(factor: FactorSpec, storage: PricesStorage) -> SignalFn:
+def _build_signal(factor: FactorSpec, prices: PriceHistory) -> SignalFn:
     """Construct the prefetched signal for the chosen factor."""
     if factor.name == "momentum":
-        return Momentum12_1Prefetched(storage=storage)
+        return Momentum12_1Prefetched(storage=prices)
     if factor.name == "low_vol":
-        return LowVol252Prefetched(storage=storage)
+        return LowVol252Prefetched(storage=prices)
     raise ValueError(f"Unknown factor: {factor.name!r}")
 
 
@@ -324,14 +325,6 @@ def main(argv: list[str] | None = None) -> int:
     _log.info("validate.factor", factor=factor.name)
 
     settings = get_settings()
-    storage = PricesStorage(settings.parquet_dir)
-    # Prefetched adapter avoids the per-rebalance per-security
-    # parquet open: with 2 variants x 5 backtests x 180 rebalances
-    # x ~100..200 weights x 17 year files = millions of parquet
-    # opens, the unwrapped storage runs for hours. The adapter
-    # loads everything once (~500 MB) and answers from memory.
-    cached_storage = PrefetchedPricesStorage(storage)
-    _log.info("validate.prices_cached", n_securities=cached_storage.n_cached)
 
     # Monthly 1-month T-bill from the Ken French library: drives the
     # engine's excess returns and the CAPM regressions below. No
@@ -389,13 +382,24 @@ def main(argv: list[str] | None = None) -> int:
     ]
 
     with session_scope() as session:
+        prices = PriceHistory(
+            settings.parquet_dir, price_scope(session, universe_config, args.start)
+        )
+        # Prefetched adapter avoids the per-rebalance per-security
+        # parquet open: with 2 variants x 5 backtests x 180 rebalances
+        # x ~100..200 weights x 17 year files = millions of parquet
+        # opens, the unwrapped storage runs for hours. The adapter
+        # loads the prices in scope once and answers from memory.
+        cached_storage = PrefetchedPricesStorage(prices)
+        _log.info("validate.prices_cached", n_securities=cached_storage.n_cached)
+
         # Shared across variants: builder (universe membership is
         # variant-agnostic), signal (depends only on prices), SPY.
         builder = UniverseBuilder(
             config=universe_config,
-            data=UniverseDataReaderPrefetched(session, storage),
+            data=UniverseDataReaderPrefetched(session, prices),
         )
-        signal = _build_signal(factor, storage)
+        signal = _build_signal(factor, prices)
 
         # Mcap panel for the tiered cost model — built once and
         # captured by the closure below. With --cost-model flat we
@@ -403,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
         cost_factory = _build_cost_factory(
             mode=args.cost_model,
             session=session,
-            storage=storage,
+            prices=prices,
         )
 
         artifacts: list[VariantArtifacts] = []
@@ -428,7 +432,9 @@ def main(argv: list[str] | None = None) -> int:
         universe_sizes = _universe_sizes(
             builder, artifacts[0].main_results
         )
-        spy_returns = _spy_daily_returns(session, storage, args.start, args.end)
+        spy_returns = _spy_daily_returns(
+            session, PricesStorage(settings.parquet_dir), args.start, args.end
+        )
 
     # French UMD ----------------------------------------------------------
     # Momentum factor: pull the French UMD monthly series and compute

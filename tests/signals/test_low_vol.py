@@ -17,10 +17,17 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import polars as pl
 
-from equity_research.data.ingestion.eodhd.storage import PRICES_SCHEMA, PricesStorage
+from equity_research.data.ingestion.eodhd.storage import (
+    PRICES_SCHEMA,
+    PriceHistory,
+    PriceScope,
+    PricesStorage,
+)
 from equity_research.signals.low_vol import LowVol252, LowVol252Prefetched
+from equity_research.signals.momentum import Momentum12_1Prefetched
 
 
 def _seed(
@@ -149,3 +156,19 @@ def test_prefetched_matches_per_security_implementation(tmp_path: Path) -> None:
 
     # Both must rank the three securities identically.
     assert per_security.sort_values().index.to_list() == prefetched.sort_values().index.to_list()
+
+
+def test_leaving_out_other_securities_and_old_years_changes_no_score(tmp_path: Path) -> None:
+    storage = PricesStorage(tmp_path / "parquet")
+    as_of = date(2024, 6, 30)
+    bars, _ = _gaussian_walk(as_of=as_of, sigma=0.01, n_days=900, seed=3)
+    holiday = as_of - timedelta(days=100)
+    _seed(storage, security_id=1, bars=[bar for bar in bars if bar[0] != holiday])
+    _seed(storage, security_id=2, bars=bars)
+
+    narrowed = PriceHistory(tmp_path / "parquet", PriceScope(2022, frozenset({1})))
+
+    for signal in (LowVol252Prefetched, Momentum12_1Prefetched):
+        pd.testing.assert_series_equal(
+            signal(storage=narrowed)(as_of, {1}), signal(storage=storage)(as_of, {1})
+        )

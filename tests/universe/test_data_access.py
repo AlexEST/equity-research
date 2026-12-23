@@ -23,7 +23,12 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from equity_research.data.factors.mcap_panel import MCapPanel
-from equity_research.data.ingestion.eodhd.storage import PRICES_SCHEMA, PricesStorage
+from equity_research.data.ingestion.eodhd.storage import (
+    PRICES_SCHEMA,
+    PriceHistory,
+    PriceScope,
+    PricesStorage,
+)
 from equity_research.data.storage.models import (
     CorporateAction,
     FundamentalsFact,
@@ -31,7 +36,12 @@ from equity_research.data.storage.models import (
     Security,
     SecurityTicker,
 )
-from equity_research.universe.data_access import UniverseDataReader, UniverseDataReaderPrefetched
+from equity_research.universe.data_access import (
+    UniverseDataReader,
+    UniverseDataReaderPrefetched,
+    price_scope,
+)
+from equity_research.universe.rules import UniverseBuilder, UniverseConfig
 
 pytestmark = pytest.mark.integration
 
@@ -330,3 +340,40 @@ def test_both_readers_and_the_mcap_panel_agree(db_session: Session, tmp_path: Pa
         assert shares == expected
     caps = MCapPanel.build(session=db_session, storage=storage).lookup(as_of, list(expected))
     assert caps == {security_id: 100.0 * count for security_id, count in expected.items()}
+
+
+def test_the_price_scope_leaves_the_universe_unchanged(db_session: Session, tmp_path: Path) -> None:
+    """Only a security with a share count can clear the market-cap floor."""
+    counted = _seed_security(db_session, name="Counted")
+    uncounted = _seed_security(db_session, name="Uncounted")
+    storage = PricesStorage(tmp_path / "parquet")
+    as_of = date(2024, 3, 1)
+    for security in (counted, uncounted):
+        _seed_bars(
+            storage,
+            security_id=security.security_id,
+            ticker=security.name[:6].upper(),
+            bars=[(as_of - timedelta(days=900 - i), 100.0, 1_000_000) for i in range(900)],
+        )
+    _seed_shares_fact(
+        db_session,
+        security_id=counted.security_id,
+        period_end=date(2023, 12, 31),
+        filing_date=date(2024, 2, 1),
+        shares=5e9,
+    )
+    config = UniverseConfig()
+
+    scope = price_scope(db_session, config, start=as_of)
+
+    assert scope == PriceScope(2022, frozenset({counted.security_id}))
+    for prices in (storage, PriceHistory(tmp_path / "parquet", scope)):
+        reader = UniverseDataReaderPrefetched(db_session, prices)
+        members = UniverseBuilder(config=config, data=reader).get_universe(as_of)
+        assert members == {counted.security_id}
+
+
+def test_without_a_market_cap_floor_every_security_is_in_scope(db_session: Session) -> None:
+    config = UniverseConfig(min_market_cap=0.0)
+
+    assert price_scope(db_session, config, start=date(2024, 3, 1)) == PriceScope(2022, None)

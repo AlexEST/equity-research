@@ -93,6 +93,7 @@ from equity_research.data.factors.french import FrenchDataFetcher
 from equity_research.data.factors.mcap_panel import MCapPanel
 from equity_research.data.ingestion.eodhd.storage import (
     PrefetchedPricesStorage,
+    PriceHistory,
     PricesStorage,
 )
 from equity_research.data.storage.models import Security, SecurityTicker
@@ -102,7 +103,7 @@ from equity_research.portfolio.base import PortfolioConstructor
 from equity_research.portfolio.decile import CapWeightedLongOnlyDecile, LongOnlyDecile
 from equity_research.signals.low_vol import LowVol252Prefetched
 from equity_research.signals.momentum import Momentum12_1Prefetched
-from equity_research.universe.data_access import UniverseDataReaderPrefetched
+from equity_research.universe.data_access import UniverseDataReaderPrefetched, price_scope
 from equity_research.universe.rules import UniverseBuilder, UniverseConfig
 
 _log = get_logger(__name__)
@@ -152,8 +153,6 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = get_settings()
     storage = PricesStorage(settings.parquet_dir)
-    cached_storage = PrefetchedPricesStorage(storage)
-    _log.info("combined.prices_cached", n_securities=cached_storage.n_cached)
 
     # Monthly 1-month T-bill from the Ken French library; no fallback.
     rf = MonthlyRateProvider(
@@ -176,14 +175,19 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     with session_scope() as session:
+        prices = PriceHistory(
+            settings.parquet_dir, price_scope(session, universe_config, args.start)
+        )
+        cached_storage = PrefetchedPricesStorage(prices)
+        _log.info("combined.prices_cached", n_securities=cached_storage.n_cached)
         builder = UniverseBuilder(
             config=universe_config,
-            data=UniverseDataReaderPrefetched(session, storage),
+            data=UniverseDataReaderPrefetched(session, prices),
         )
-        momentum_signal = Momentum12_1Prefetched(storage=storage)
-        low_vol_signal = LowVol252Prefetched(storage=storage)
+        momentum_signal = Momentum12_1Prefetched(storage=prices)
+        low_vol_signal = LowVol252Prefetched(storage=prices)
 
-        market_caps = cache(lambda: _load_market_caps(session, storage))
+        market_caps = cache(lambda: _load_market_caps(session, prices))
         cost_factory = _build_cost_factory(mode=args.cost_model, market_caps=market_caps)
         portfolio = _build_portfolio(
             weighting=args.weighting, session=session, market_caps=market_caps
@@ -274,8 +278,8 @@ def _default_output_dir(args: argparse.Namespace) -> Path:
     return Path("results") / "_".join(parts)
 
 
-def _load_market_caps(session: sa.orm.Session, storage: PricesStorage) -> MCapLookup:
-    panel = MCapPanel.build(session=session, storage=storage)
+def _load_market_caps(session: sa.orm.Session, prices: PriceHistory) -> MCapLookup:
+    panel = MCapPanel.build(session=session, storage=prices)
     if panel.is_empty:
         raise RuntimeError("tiered costs and cap weights need market caps, but the panel is empty")
     return lambda as_of, security_ids: panel.lookup(as_of, list(security_ids))
