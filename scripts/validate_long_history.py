@@ -51,17 +51,17 @@ from equity_research.validation.sharpe_difference import bootstrap_sharpe_differ
 from scripts.validate_combined import DAILY_RETURNS_FILE
 from scripts.validate_timing import Verdict, judge, spy_mix_at_same_volatility
 
-_MONTHS_PER_YEAR = 12.0
-_BOOTSTRAP_BLOCK_MONTHS = 12
+MONTHS_PER_YEAR = 12.0
+BOOTSTRAP_BLOCK_MONTHS = 12
 _BOOTSTRAP_SEED = 20261222
 
 # Gross minus net annual return of our sleeves, tiered costs, 2014-2024.
 _MOMENTUM_COST_PER_YEAR = 0.0139
-_LOW_VOL_COST_PER_YEAR = 0.0058
+LOW_VOL_COST_PER_YEAR = 0.0058
 
-_MOMENTUM, _LOW_VOL, _COMBINED = "Momentum", "Low volatility", "Half and half"
+MOMENTUM, LOW_VOL, HALF_AND_HALF = "Momentum", "Low volatility", "Half and half"
 # The project's name for each portfolio in the daily returns file.
-_PROJECT_COLUMN = {_MOMENTUM: "momentum", _LOW_VOL: "low_vol", _COMBINED: "combined"}
+_PROJECT_COLUMN = {MOMENTUM: "momentum", LOW_VOL: "low_vol", HALF_AND_HALF: "combined"}
 
 _WHOLE_HISTORY = "Whole history"
 _SINCE_2014 = "From 2014 on"
@@ -86,7 +86,7 @@ class LongHistory:
             daily_total_returns=returns,
             daily_excess_returns=returns - self.cash.loc[returns.index],
             daily_portfolio_value=(1.0 + returns).cumprod(),
-            periods_per_year=_MONTHS_PER_YEAR,
+            periods_per_year=MONTHS_PER_YEAR,
         )
 
 
@@ -95,11 +95,11 @@ def load_long_history(fetcher: FrenchDataFetcher) -> LongHistory:
     low_vol = fetcher.fetch_low_vol_decile_monthly()
     portfolios = pd.DataFrame(
         {
-            _MOMENTUM: momentum - _MOMENTUM_COST_PER_YEAR / _MONTHS_PER_YEAR,
-            _LOW_VOL: low_vol - _LOW_VOL_COST_PER_YEAR / _MONTHS_PER_YEAR,
+            MOMENTUM: momentum - _MOMENTUM_COST_PER_YEAR / MONTHS_PER_YEAR,
+            LOW_VOL: low_vol - LOW_VOL_COST_PER_YEAR / MONTHS_PER_YEAR,
         }
     )
-    portfolios[_COMBINED] = portfolios.mean(axis=1, skipna=False)
+    portfolios[HALF_AND_HALF] = portfolios.mean(axis=1, skipna=False)
     portfolios = portfolios.dropna()
     return LongHistory(
         portfolios=portfolios,
@@ -169,7 +169,7 @@ def _render_report(history: LongHistory, project: pd.DataFrame) -> str:
             "",
             "Portfolios from the Ken French library (CRSP), after the yearly cost our own",
             f"sleeves paid: {_MOMENTUM_COST_PER_YEAR:.2%} for momentum, "
-            f"{_LOW_VOL_COST_PER_YEAR:.2%} for low volatility. The protocol was",
+            f"{LOW_VOL_COST_PER_YEAR:.2%} for low volatility. The protocol was",
             "fixed before the first run; see `scripts/validate_long_history.py`.",
             "",
             "**Passed (goal met over the whole history and from 2014 on): "
@@ -206,8 +206,8 @@ def _portfolio_row(
         portfolio.daily_excess_returns,
         market.daily_excess_returns,
         seed=_BOOTSTRAP_SEED,
-        periods_per_year=_MONTHS_PER_YEAR,
-        block_length=_BOOTSTRAP_BLOCK_MONTHS,
+        periods_per_year=MONTHS_PER_YEAR,
+        block_length=BOOTSTRAP_BLOCK_MONTHS,
     )
     return (
         f"| {name} | {portfolio.annualized_return:.2%} | {portfolio.annualized_volatility:.1%} "
