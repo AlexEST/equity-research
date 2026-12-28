@@ -1,10 +1,11 @@
 """Returns of real funds from price files that are kept by hand.
 
 Fund companies forbid programs to copy prices from their sites, so these
-come from the owner's broker, data subscription and fund reports, and are
-saved as ``<symbol>.csv`` with the columns ``month`` (2026-11), ``close`` (the last price of the month) and
-``distribution`` (paid out per share within the month, 0 if nothing).
-The prices are licensed to the owner and stay out of git.
+come from the owner's broker, data subscription and fund reports. Each is
+saved as ``<symbol>.csv`` with the columns ``month`` (2026-11), ``close``
+(the last price of the month) and ``distribution`` (paid out per share
+within the month, 0 if nothing). The prices are licensed to the owner and
+stay out of git.
 """
 
 from __future__ import annotations
