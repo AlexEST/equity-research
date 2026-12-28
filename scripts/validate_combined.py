@@ -51,8 +51,8 @@ Outputs (under ``results/momentum_lowvol_combined/``):
 * ``daily_returns.csv`` — net daily returns of both sleeves and the
   combined book, the input of ``validate_timing.py``
 * ``gross_returns.csv`` — the same before all costs
-* ``trading.csv`` — turnover and number of names of both sleeves at
-  each rebalance; with the gross returns, the input of
+* ``trading.csv`` — turnover, number of names and commission of both
+  sleeves at each rebalance; with the gross returns, the input of
   ``validate_holding_buffer.py``
 
 Prerequisites:
@@ -464,7 +464,8 @@ def before_costs(results: BacktestResults) -> BacktestResults:
 
 
 def trading_log(sleeves: Mapping[str, BacktestResults]) -> pd.DataFrame:
-    """Turnover and number of names right after each rebalance, by sleeve."""
+    """Each rebalance by sleeve: turnover, number of names right after it,
+    and the commission as a share of the sleeve's value."""
     columns = {}
     for sleeve, results in sleeves.items():
         turnover = results.turnover_per_rebalance
@@ -474,6 +475,9 @@ def trading_log(sleeves: Mapping[str, BacktestResults]) -> pd.DataFrame:
         names = (results.weights_history[opened_that_day] > 0.0).sum(axis=1)
         columns[f"{sleeve}_turnover"] = turnover
         columns[f"{sleeve}_names"] = names.loc[turnover.index]
+        costs = results.costs_per_rebalance
+        value_before_trade = results.daily_portfolio_value.loc[costs.index] + costs["total"]
+        columns[f"{sleeve}_commission"] = costs["commission"] / value_before_trade
     return pd.DataFrame(columns)
 
 

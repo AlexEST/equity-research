@@ -29,6 +29,9 @@ between the returns before and after costs. *Return before costs* is what
 the later sales did to the choice of stocks; over a dozen years much of it
 is luck.
 
+Added after the first run, as description only: how much of the costs is
+commission.
+
 Limits: the account starts at 100,000 dollars, so the minimum commission
 per trade matters more than in a large one. Prices are loaded only for
 companies that still trade. The rule keeps falling stocks longer, and
@@ -252,18 +255,22 @@ def _sleeve_section(
             for rule, run in ((_AT_ONCE, at_once[key]), (_BUFFERED, buffered[key])):
                 book = measure_book(run, sleeve, market)
                 turnover = run.trading[f"{sleeve}_turnover"].mean() * _REBALANCES_PER_YEAR
+                commission = run.trading[f"{sleeve}_commission"].mean() * _REBALANCES_PER_YEAR
                 rows.append(
                     f"| {title} | {sleeve_title} | {rule} | {turnover:.0%} "
                     f"| {run.trading[f'{sleeve}_names'].mean():.0f} | {book.costs_per_year:.2%} "
+                    f"| {commission:.2%} "
                     f"| {book.net.annualized_return:.2%} | {book.net.sharpe_ratio:.2f} |"
                 )
     return [
         "## The two halves over the whole span",
         "",
-        "Turnover counts buys and sells: swapping the whole book once is 200%.",
+        "Turnover counts buys and sells: swapping the whole book once is 200%. The",
+        "commission is a part of the costs; its column was added after the first run.",
         "",
-        "| Blend | Half | Rule | Turnover p.a. | Names | Costs p.a. | Return p.a. | Sharpe |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Blend | Half | Rule | Turnover p.a. | Names | Costs p.a. | Commission p.a. "
+        "| Return p.a. | Sharpe |",
+        "|---|---|---|---|---|---|---|---|---|",
         *rows,
         "",
     ]

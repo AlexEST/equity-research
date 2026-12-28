@@ -31,6 +31,12 @@ def _sleeve() -> BacktestResults:
         daily_gross_returns=pd.Series([0.0, 0.03, 0.03], days.unique()),
         weights_history=weights,
         turnover_per_rebalance=pd.Series({_JANUARY: 1.0, _FEBRUARY: 1.4}),
+        # The account is worth 100 before the first trade and 101 before the second.
+        daily_portfolio_value=pd.Series([99.0, 100.0, 103.0], days.unique()),
+        costs_per_rebalance=pd.DataFrame(
+            {"commission": [0.6, 0.2], "total": [1.0, 1.0]},
+            index=pd.to_datetime([_JANUARY, _FEBRUARY]),
+        ),
     )
 
 
@@ -40,6 +46,12 @@ def test_the_trading_log_counts_the_names_held_after_each_trade() -> None:
     assert log.index.tolist() == [pd.Timestamp(_JANUARY), pd.Timestamp(_FEBRUARY)]
     assert log["momentum_names"].tolist() == [2, 3]
     assert log["momentum_turnover"].tolist() == [1.0, 1.4]
+
+
+def test_the_trading_log_has_the_commission_as_a_share_of_the_account() -> None:
+    log = trading_log({"momentum": _sleeve()})
+
+    assert log["momentum_commission"].tolist() == pytest.approx([0.6 / 100.0, 0.2 / 101.0])
 
 
 def test_before_costs_swaps_in_the_gross_returns_and_keeps_the_rebalance_dates() -> None:
