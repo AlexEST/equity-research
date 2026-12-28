@@ -6,7 +6,8 @@ fundamentals, and an explicit-cost backtester. Built single-user,
 research-grade.
 
 **Status:** platform complete (data layer + backtester + walk-forward
-+ reporting); first research cycle is closed — see
++ reporting). The first research cycle and the follow-up studies are
+closed. None found a portfolio that clearly beats a plain index fund — see
 [Research findings](#research-findings) below for the honest summary.
 
 > **Known limit: survivorship bias.** The database lists 16,319 delisted
@@ -58,9 +59,27 @@ live in [docs/data-sources.md](docs/data-sources.md).
 
 ## Research findings
 
-A clean negative result, recorded here so future me does not re-run
-the same study expecting a different answer. The full decision
-document with all numbers and CIs is at
+Mostly negative results, recorded here so future me does not re-run
+the same studies expecting a different answer. In every study after the
+first, the rules were committed before the first run, and near misses
+count as misses.
+
+| Question | Answer |
+| --- | --- |
+| [Do momentum and low volatility beat SPY after costs?](#setup) | No. Every alpha is indistinguishable from zero, and the factor ETFs have higher Sharpe ratios. |
+| [Does market timing help?](#does-market-timing-help) | No. The chosen rule cut the drawdown, and the Sharpe with it. |
+| [Do the ideas hold once delisted companies are counted?](#do-the-ideas-hold-once-delisted-companies-are-counted) | Not lately. The edge comes from before 1994. |
+| [Does the blend beat SPY with market-cap weights?](#does-the-blend-beat-spy-with-market-cap-weights) | It was ahead in both periods, but by no more than chance explains. |
+| [Can the index return be had with a smaller drawdown?](#can-the-index-return-be-had-with-a-smaller-drawdown) | No. None of five portfolios met the goal from 2014 on. |
+| [Do profitability and value improve the blend?](#do-profitability-and-value-improve-the-blend) | No. |
+| [Does profitability help momentum in Europe and Japan?](#does-profitability-help-momentum-in-europe-and-japan) | No. |
+| [Does it pay to sell later?](#does-it-pay-to-sell-later) | No. It saves costs and loses more in return. |
+| [Do gold and trend following make the drawdown smaller?](#do-gold-and-trend-following-make-the-drawdown-smaller) | A near miss: seven of eight conditions met. |
+| [Does the 80/10/10 mix hold up with funds one can buy?](#does-the-801010-mix-hold-up-with-funds-one-can-buy) | No. The drawdown shrinks, but the return falls too far behind. |
+| [Does a plain index with gold and trend following fall less?](#does-a-plain-index-with-gold-and-trend-following-fall-less) | A near miss: enough in euros, not in dollars. |
+
+The first study takes up the next three sections; each later one has its
+own. The first study's decision document with all numbers and CIs is at
 [results/step_2_realistic_costs_decision.md](results/step_2_realistic_costs_decision.md).
 
 ### Setup
@@ -378,13 +397,15 @@ Sharpe ratio and drawdown on month-ends:
 * The two took turns: trend carried the years before 2014, gold the years
   since. Alone, the trend fund returned 1.91% a year from 2014 on.
 
-### What this study deliberately did **not** cover
+### What the studies deliberately did **not** cover
 
-* No walk-forward / out-of-sample — there is no point doing OOS on a
-  near-zero in-sample point estimate.
+* No walk-forward / out-of-sample for the single factors — there is no
+  point doing OOS on a near-zero in-sample point estimate.
 * No search across formation / holding period variations — motivated
-  parameter search at this point.
-* No multi-factor blends beyond two — same reason.
+  parameter search at this point. The one later selling rule came from a
+  paper.
+* No blends of more than two factors on our own data. Profitability and
+  value were tried on library portfolios only and did not earn a signal.
 * No tax modelling — adding it would only sharpen the negative
   conclusion (top-decile rebalances realise short-term gains).
 
@@ -404,12 +425,12 @@ Libraries are added per build step, not up-front, to keep the dependency surface
 
 Prerequisites: Python 3.12+ (uv will manage the actual interpreter), [uv](https://github.com/astral-sh/uv), Docker Desktop, Git.
 
-> **Repo layout note:** the GitHub repo `AlexEST/equity-research` is the parent workspace; the Python project lives in the `equity-research/` subfolder. All commands below run inside that subfolder.
+All commands below run in the root of the repository.
 
 ```powershell
-# 1. clone (the GitHub repo is the parent; project lives one level down)
-git clone https://github.com/AlexEST/equity-research.git quant-research
-cd quant-research/equity-research
+# 1. clone
+git clone https://github.com/AlexEST/equity-research.git
+cd equity-research
 
 # 2. install deps (creates .venv with Python 3.12 pinned via uv)
 uv sync
@@ -470,7 +491,7 @@ uv run python -m scripts.resolve_ciks --apply
 uv run python -m scripts.select_backfill_scope
 
 # 5. EDGAR: ingest fundamentals for every CIK in the scope CSV.
-uv run python -m scripts.ingest_edgar \
+uv run python -m scripts.ingest_edgar `
     --cik-file data/edgar_backfill_scope.csv --commit-per-cik
 
 # 6. (Optional) Seed and price benchmark ETFs used by the combined report.
@@ -499,24 +520,62 @@ uv run python -m scripts.validate_factor --factor low_vol
 uv run python -m scripts.validate_factor --factor momentum --cost-model tiered
 
 # Top-200 large-cap-only check.
-uv run python -m scripts.validate_factor \
+uv run python -m scripts.validate_factor `
     --factor momentum --cost-model tiered --max-universe-size 200
 
 # Combined 50/50 momentum + low-vol portfolio with monthly capital reset.
 uv run python -m scripts.validate_combined
 uv run python -m scripts.validate_combined --cost-model tiered
 
-# The blend with market-cap weights against SPY, 2014-2024 and from 2025.
-uv run python -m scripts.validate_combined --cost-model tiered --weighting equal \
-    --end 2026-05-08 --output-dir results/blend_vs_spy/equal
-uv run python -m scripts.validate_combined --cost-model tiered --weighting cap \
-    --end 2026-05-08 --output-dir results/blend_vs_spy/cap
-uv run python -m scripts.validate_blend
 ```
 
 Each run writes a Markdown report, three PNGs, and a CSV of universe
 sizes per rebalance. The cross-variant summary (`<factor>_strategy_summary.md`)
 sits next to the per-variant report dirs.
+
+### Rerun the later studies
+
+Each script writes one Markdown report to `results/<study>/`. Its docstring
+holds the protocol.
+
+```powershell
+# Public downloads only, no database.
+uv run python -m scripts.validate_smaller_drawdown
+uv run python -m scripts.validate_accounting_factors
+uv run python -m scripts.validate_profitability_abroad
+uv run python -m scripts.validate_index_gold_trend
+
+# These two read the daily returns that validate_combined --cost-model tiered
+# writes (committed). Market timing also needs the database and the prices.
+uv run python -m scripts.validate_long_history
+uv run python -m scripts.validate_timing
+
+# The blend against SPY, with equal and with market-cap weights.
+uv run python -m scripts.validate_combined --cost-model tiered --weighting equal `
+    --end 2026-05-08 --output-dir results/blend_vs_spy/equal
+uv run python -m scripts.validate_combined --cost-model tiered --weighting cap `
+    --end 2026-05-08 --output-dir results/blend_vs_spy/cap
+uv run python -m scripts.validate_blend
+
+# Gold and trend following next to the blend; needs the cap-weighted run above.
+uv run python -m scripts.validate_gold_and_trend
+
+# Selling later; needs both runs above and the same two with the rule.
+uv run python -m scripts.validate_combined --cost-model tiered --weighting equal `
+    --hold-deciles 2 --end 2026-05-08 --output-dir results/holding_buffer/equal
+uv run python -m scripts.validate_combined --cost-model tiered --weighting cap `
+    --hold-deciles 2 --end 2026-05-08 --output-dir results/holding_buffer/cap
+uv run python -m scripts.validate_holding_buffer
+
+# Real funds; needs one price file per fund in data/raw/funds, not in git.
+uv run python -m scripts.validate_real_funds
+```
+
+The public series come from the Ken French library, FRED, the World Bank,
+the GLD fund, AQR and the European Central Bank. They are downloaded once
+and cached under `data/raw/`. The modules in
+[src/equity_research/data/factors/](src/equity_research/data/factors/)
+describe each source and its limits.
 
 See [docs/schema.md](docs/schema.md) for the bitemporal-query rationale,
 [docs/data-sources.md](docs/data-sources.md) for the vendor-convention
@@ -542,6 +601,7 @@ equity-research/
 │   └── cik_overrides.csv           # operator-maintained CIK exceptions
 ├── scripts/
 │   ├── ingest_eodhd.py             # EODHD universe + prices + CAs
+│   ├── backfill_all_prices.py      # prices + CAs of every active security
 │   ├── ingest_edgar.py             # SEC EDGAR fundamentals (per CIK or CSV)
 │   ├── resolve_ciks.py             # SEC ticker file -> securities.cik
 │   ├── select_backfill_scope.py    # pick CIKs to backfill by liquidity
@@ -549,7 +609,16 @@ equity-research/
 │   ├── seed_factor_etfs.py         # MTUM + USMV benchmark rows
 │   ├── validate_factor.py          # per-factor LO + LS validation
 │   ├── validate_combined.py        # 50/50 momentum + low-vol portfolio
-│   └── validate_blend.py           # cap-weighted blend against SPY
+│   ├── validate_timing.py          # market timing against SPY
+│   ├── validate_long_history.py    # both ideas on Ken French portfolios
+│   ├── validate_blend.py           # cap-weighted blend against SPY
+│   ├── validate_smaller_drawdown.py     # index return, smaller drawdown
+│   ├── validate_accounting_factors.py   # profitability and value
+│   ├── validate_profitability_abroad.py # profitability in Europe and Japan
+│   ├── validate_holding_buffer.py       # selling later
+│   ├── validate_gold_and_trend.py       # blend + gold + trend following
+│   ├── validate_real_funds.py           # the same mix with real funds
+│   └── validate_index_gold_trend.py     # index + gold + trend following
 ├── src/equity_research/
 │   ├── config.py                   # pydantic-settings, .env, defaults
 │   ├── logging.py                  # structlog JSON
@@ -557,16 +626,18 @@ equity-research/
 │   │   ├── ingestion/
 │   │   │   ├── edgar/              # SEC EDGAR loader + CIK resolver
 │   │   │   └── eodhd/              # EODHD universe / prices / CA loaders
-│   │   ├── factors/                # mcap panel, French UMD fetcher
+│   │   ├── access/                 # point-in-time share counts
+│   │   ├── factors/                # mcap panel; French, FRED, ECB, gold, trend, fund prices
 │   │   └── storage/                # DB models, session helpers
 │   ├── universe/                   # builder + PIT data access readers
 │   ├── signals/                    # Momentum 12-1, Low-Vol 252
-│   ├── portfolio/                  # LongOnlyDecile, LongShortDecile, CapWeightedLongOnlyDecile
+│   ├── portfolio/                  # decile portfolios (equal or cap weights), market timing
 │   ├── backtester/                 # engine, costs (flat + mcap-tiered), returns, results
-│   └── validation/                 # walk-forward, embargo, runner
-├── results/                        # committed validation reports + decision doc
+│   ├── reporting/                  # tearsheet and plots
+│   └── validation/                 # walk-forward, Sharpe difference intervals
+├── results/                        # committed reports, one folder per study
 │   └── step_2_realistic_costs_decision.md   # closes single-factor work
-└── tests/                          # mirrors src/, 235 passing
+└── tests/                          # mirrors src/ and scripts/
 ```
 
 ## Conventions
