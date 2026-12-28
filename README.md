@@ -231,7 +231,34 @@ committed before the first run, and only equal parts of all four decide.
   2014 on they returned 13.74% with a -18.7% drawdown, the market 13.20%
   with -24.8%. That is a lead to test on other data, not a result: the
   protocol did not let this portfolio decide, and before 1994 it was worse
-  than the half and half by more than chance explains.
+  than the half and half by more than chance explains. The next section
+  tests it.
+
+### Does profitability help momentum in Europe and Japan?
+
+[results/profitability_abroad/profitability_abroad.md](results/profitability_abroad/profitability_abroad.md)
+tests that lead on two markets that did not suggest it: big stocks from the
+Ken French library, monthly in US dollars from 1990-11 to 2026-10. The
+library has no low-volatility portfolios there, so the question is narrower:
+is momentum better off with profitability in its other half than with the
+index? The protocol was committed before the first run. **It is not, so no
+profitability signal is built.** Sharpe ratios after costs:
+
+| Portfolio | Europe before 2014 | Europe from 2014 on | Japan before 2014 | Japan from 2014 on | Both, whole history |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Regional market | 0.40 | 0.37 | 0.00 | 0.50 | 0.29 |
+| Momentum | 0.43 | 0.35 | -0.03 | 0.32 | 0.26 |
+| Profitability | 0.49 | 0.36 | -0.01 | 0.30 | 0.29 |
+| **Half momentum, half profitability** | 0.47 | 0.37 | -0.02 | 0.33 | 0.28 |
+| Half momentum, half index | 0.44 | 0.37 | -0.02 | 0.42 | 0.29 |
+
+* Profitability had to win in Europe from 2014 on, in Japan from 2014 on and
+  in both over the whole history. It won in none of the three.
+* Over the whole history the difference is 0.00 [-0.07, +0.05]: no visible
+  difference either way, not proof that profitability is useless.
+* The goal was met in Europe before 2014 only. From 2014 on the drawdown was
+  -29.9% in Europe (market -31.1%) and -35.3% in Japan (market -28.9%).
+* This says nothing about low volatility abroad, which was not tested.
 
 ### What this study deliberately did **not** cover
 
