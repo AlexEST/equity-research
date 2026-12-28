@@ -285,6 +285,37 @@ blend keeps selling at once.** Tiered costs, 2014-01-31 to 2026-05-08:
   commission with a minimum per trade, on an account of $100,000, and the
   rule holds 32% to 41% more names, each trimmed every month.
 
+### Do gold and trend following make the drawdown smaller?
+
+[results/gold_and_trend/gold_and_trend.md](results/gold_and_trend/gold_and_trend.md)
+moves a fifth of the blend into gold and a trend-following fund, half each.
+The same fifth in T-bills makes the drawdown smaller for free, so the mix had
+to beat that, with a higher Sharpe and a smaller drawdown in each of four
+tests fixed before the first run. **It missed one of these eight conditions,
+narrowly, so by the protocol it is not adopted.** Sharpe ratio and drawdown
+on month-ends, trend after assumed trading costs and fees:
+
+| Portfolio | Library 1985-1993 | Library 1994-2013 | Library from 2014 on | Own blend, cap weights, from 2014-02 |
+| --- | ---: | ---: | ---: | ---: |
+| Index | 0.63 / -29.9% | 0.48 / -50.3% | 0.81 / -24.8% | 0.85 / -23.9% |
+| Blend alone | 0.85 / -25.2% | 0.57 / -43.4% | 0.82 / -19.4% | 0.93 / -20.4% |
+| 80% blend, 20% T-bills | 0.85 / -20.2% | 0.57 / -36.0% | 0.82 / -15.6% | 0.93 / -16.4% |
+| **80% blend, 10% gold, 10% trend** | 0.91 / -20.5% | 0.65 / -33.5% | 0.89 / -14.4% | 0.99 / -15.3% |
+
+* The miss is the drawdown before 1994: -20.5% against -20.2% with T-bills.
+* The Sharpe is higher in all four tests, and over the library's whole span
+  by more than chance explains: +0.07 [+0.03, +0.12]. The goal is met in all
+  four, but so it is by the blend alone and with T-bills.
+* Most of the smaller drawdown comes from holding fewer stocks. For the own
+  blend T-bills take off 4.0 points, gold and trend 1.1 more. What they add
+  is mainly return: 13.95% a year against 12.76% (SPY 13.98%).
+* The two did not work at the same time. A fifth in trend alone added 0.15
+  and 0.12 to the Sharpe before 2014 and 0.01 after; a fifth in gold alone
+  -0.05 and +0.03 before and 0.12 after. Gold was picked knowing that it had
+  just risen, so its good years prove little.
+* Before December 2004 gold is a monthly average price, which understates its
+  swings, and the 1% a year for trading the trend factor is a guess.
+
 ### What this study deliberately did **not** cover
 
 * No walk-forward / out-of-sample — there is no point doing OOS on a
