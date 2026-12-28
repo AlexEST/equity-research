@@ -316,6 +316,38 @@ on month-ends, trend after assumed trading costs and fees:
 * Before December 2004 gold is a monthly average price, which understates its
   swings, and the 1% a year for trading the trend factor is a guess.
 
+### Does the 80/10/10 mix hold up with funds one can buy?
+
+[results/real_funds/real_funds.md](results/real_funds/real_funds.md) builds
+the mix of the previous section from real funds: 40% momentum, 40% low
+volatility, 10% gold, 10% trend. The test in euros, with funds sold in
+Europe, decides; American funds in dollars reach further back. The protocol
+was committed before the first run. The mix had to stay within one point a
+year of the S&P 500 fund and make the drawdown at least a quarter smaller.
+**It does not hold up: the drawdown shrinks, but the return falls too far
+behind.** Return a year, Sharpe ratio and drawdown on month-ends:
+
+| Portfolio | In euros, 2017-10 to 2026-11 | In dollars, 2013-05 to 2026-04 |
+| --- | ---: | ---: |
+| S&P 500 fund | 14.89% / 0.96 / -17.6% | 14.21% / 0.88 / -23.9% |
+| Half momentum fund, half low-volatility fund | 12.69% / 0.83 / -16.9% | 12.95% / 0.87 / -22.2% |
+| 80% of that, 20% cash | 10.44% / 0.83 / -13.7% | 10.76% / 0.87 / -17.9% |
+| **80% of that, 10% gold, 10% trend** | 12.05% / 0.94 / -13.0% | 11.92% / 0.95 / -15.9% |
+
+* The mix trails by 2.8 points a year in euros and 2.3 in dollars. The
+  stock funds alone trail by 2.2 and 1.3: the lead of the project's own
+  blend, 1.4 points on month-ends, is not to be had with these funds.
+* In euros the index with cash, at the volatility of the mix, has a
+  drawdown of -14.4% and the Sharpe of the index, 0.96. The mix gains 1.4
+  points of drawdown over it and has a Sharpe of 0.94.
+* Gold and trend did help once more: +0.11 [+0.00, +0.22] in Sharpe over
+  cash in euros, +0.08 [-0.03, +0.18] in dollars. In euros that was gold;
+  the trend fund returned 2.52% a year with a drawdown of -33.5%.
+* Nine and thirteen years prove little: every interval against the index
+  contains zero. Commissions and taxes of the owner are left out.
+* The fund prices are licensed and not in git; `data/raw/funds` needs one
+  CSV per fund to run `scripts/validate_real_funds.py`.
+
 ### What this study deliberately did **not** cover
 
 * No walk-forward / out-of-sample — there is no point doing OOS on a
