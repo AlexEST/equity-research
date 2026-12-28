@@ -47,12 +47,12 @@ from scripts.validate_combined import DAILY_RETURNS_FILE, _etf_daily_returns
 from scripts.validate_long_history import LongHistory, load_long_history, monthly_returns
 from scripts.validate_timing import Market, Verdict, judge, spy_mix_at_same_volatility
 
-_PERIODS = {
+PERIODS = {
     "2014-2024": (None, pd.Timestamp("2024-12-31")),
     "From 2025 on": (pd.Timestamp("2025-01-01"), None),
 }
 _BOOTSTRAP_SEED = 20261222
-_COMBINED = "combined"
+COMBINED = "combined"
 _LIBRARY_BLEND = "Half and half"
 
 
@@ -67,7 +67,7 @@ class PeriodEvaluation:
 def evaluate_blend(returns: pd.Series, market: Market) -> list[PeriodEvaluation]:
     """Judge ``returns`` against SPY on the same days, period by period."""
     evaluations = []
-    for period, (start, end) in _PERIODS.items():
+    for period, (start, end) in PERIODS.items():
         blend = market.measure(returns.truncate(start, end))
         spy = market.measure(market.spy.loc[blend.daily_total_returns.index])
         evaluations.append(
@@ -99,28 +99,19 @@ def without_month(daily: pd.Series, month: pd.Period) -> pd.Series:
 def main(argv: list[str] | None = None) -> int:
     configure_logging()
     args = _build_parser().parse_args(argv)
-    cap_weighted = _load_daily_returns(args.input_dir / "cap" / DAILY_RETURNS_FILE)
-    equal_weighted = _load_daily_returns(args.input_dir / "equal" / DAILY_RETURNS_FILE)
+    cap_weighted = load_daily_returns(args.input_dir / "cap" / DAILY_RETURNS_FILE)
+    equal_weighted = load_daily_returns(args.input_dir / "equal" / DAILY_RETURNS_FILE)
 
-    settings = get_settings()
-    first_day, last_day = cap_weighted.index[0].date(), cap_weighted.index[-1].date()
-    storage = PricesStorage(settings.parquet_dir)
-    with session_scope() as session:
-        # Read from the month before, so that the first day has a return.
-        month_before = (cap_weighted.index[0] - pd.DateOffset(months=1)).date()
-        spy = _etf_daily_returns(session, storage, "SPY", month_before, last_day)
-    fetcher = FrenchDataFetcher(cache_dir=settings.french_cache_dir)
-    rates = MonthlyRateProvider(fetcher.fetch_rf_monthly()).get_rates(first_day, last_day)
-    spy = spy.loc[cap_weighted.index]
-    market = Market(spy=spy, cash=daily_rates(rates, spy.index))
+    fetcher = FrenchDataFetcher(cache_dir=get_settings().french_cache_dir)
+    market = load_market(pd.DatetimeIndex(cap_weighted.index), fetcher)
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     report_path = args.output_dir / "blend_vs_spy.md"
     report_path.write_text(
         "\n".join(
             [
-                *_verdict_lines(cap_weighted[_COMBINED], equal_weighted[_COMBINED], market),
-                *_steadiness_lines(evaluate_blend(cap_weighted[_COMBINED], market), market),
+                *_verdict_lines(cap_weighted[COMBINED], equal_weighted[COMBINED], market),
+                *_steadiness_lines(evaluate_blend(cap_weighted[COMBINED], market), market),
                 *_library_lines(cap_weighted, load_long_history(fetcher)),
             ]
         ),
@@ -130,7 +121,21 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _load_daily_returns(path: Path) -> pd.DataFrame:
+def load_market(days: pd.DatetimeIndex, fetcher: FrenchDataFetcher) -> Market:
+    """SPY and T-bills on ``days``, the days of a backtest."""
+    storage = PricesStorage(get_settings().parquet_dir)
+    with session_scope() as session:
+        # Read from the month before, so that the first day has a return.
+        month_before = (days[0] - pd.DateOffset(months=1)).date()
+        spy = _etf_daily_returns(session, storage, "SPY", month_before, days[-1].date())
+    rates = MonthlyRateProvider(fetcher.fetch_rf_monthly()).get_rates(
+        days[0].date(), days[-1].date()
+    )
+    spy = spy.loc[days]
+    return Market(spy=spy, cash=daily_rates(rates, spy.index))
+
+
+def load_daily_returns(path: Path) -> pd.DataFrame:
     returns = pd.read_csv(path, index_col="date", parse_dates=True).astype("float64")
     if returns.isna().to_numpy().any():
         raise ValueError(f"{path} has days without a return")
@@ -165,7 +170,7 @@ def _verdict_lines(cap: pd.Series, equal: pd.Series, market: Market) -> list[str
             "",
             "| Portfolio | Return p.a. | Vol | Sharpe | Max DD | Mix DD | Sharpe vs SPY | Goal |",
             "|---|---|---|---|---|---|---|---|",
-            f"| SPY | {_metrics(spy)} | {spy.max_drawdown:.1%} | - | - |",
+            f"| SPY | {metric_cells(spy)} | {spy.max_drawdown:.1%} | - | - |",
             _blend_row("**Blend, market-cap weights**", cap_weighted, market),
             _blend_row("Blend, equal weights", equal_weighted, market),
             "",
@@ -173,7 +178,7 @@ def _verdict_lines(cap: pd.Series, equal: pd.Series, market: Market) -> list[str
     return lines
 
 
-def _metrics(results: BacktestResults) -> str:
+def metric_cells(results: BacktestResults) -> str:
     return (
         f"{results.annualized_return:.2%} | {results.annualized_volatility:.1%} "
         f"| {results.sharpe_ratio:.2f} | {results.max_drawdown:.1%}"
@@ -188,7 +193,7 @@ def _blend_row(name: str, evaluation: PeriodEvaluation, market: Market) -> str:
         seed=_BOOTSTRAP_SEED,
     )
     return (
-        f"| {name} | {_metrics(evaluation.blend)} | {mix.max_drawdown:.1%} "
+        f"| {name} | {metric_cells(evaluation.blend)} | {mix.max_drawdown:.1%} "
         f"| {versus.difference:+.2f} [{versus.ci_low:+.2f}, {versus.ci_high:+.2f}] "
         f"| {evaluation.verdict.value} |"
     )
@@ -232,11 +237,11 @@ def _steadiness_lines(evaluations: list[PeriodEvaluation], market: Market) -> li
 
 def _library_lines(cap_weighted: pd.DataFrame, history: LongHistory) -> list[str]:
     """Our blend next to the library's, which still holds the delisted companies."""
-    ours = monthly_returns(cap_weighted)[_COMBINED]
+    ours = monthly_returns(cap_weighted)[COMBINED]
     # The last month is cut short by the price data; the library's is whole.
     ours = ours.iloc[:-1]
     rows = []
-    for period, (start, end) in _PERIODS.items():
+    for period, (start, end) in PERIODS.items():
         blend = ours.truncate(start, end)
         library = history.portfolios.loc[blend.index, _LIBRARY_BLEND]
         by_name = {
@@ -246,7 +251,7 @@ def _library_lines(cap_weighted: pd.DataFrame, history: LongHistory) -> list[str
         }
         for name, returns in by_name.items():
             measured = history.measure(returns)
-            rows.append(f"| {period} | {name} | {_metrics(measured)} |")
+            rows.append(f"| {period} | {name} | {metric_cells(measured)} |")
     correlation = ours.corr(history.portfolios.loc[ours.index, _LIBRARY_BLEND])
     return [
         "## How much of it is survivorship?",
