@@ -82,7 +82,7 @@ from scripts.validate_timing import (
     spy_mix_at_same_volatility,
 )
 
-_ACCOUNTING_COST_PER_YEAR = LOW_VOL_COST_PER_YEAR
+ACCOUNTING_COST_PER_YEAR = LOW_VOL_COST_PER_YEAR
 _BOOTSTRAP_SEED = 20261228
 
 PROFITABILITY, VALUE = "Profitability", "Value"
@@ -104,13 +104,24 @@ _PERIODS = {_WHOLE_HISTORY: (None, None), **_SEPARATE_PERIODS}
 
 
 @dataclass(frozen=True, slots=True)
+class Contest:
+    """The portfolio that decides a study and the one it has to beat."""
+
+    deciding: str
+    baseline: str
+
+
+_CONTEST = Contest(deciding=QUARTERS, baseline=HALF_AND_HALF)
+
+
+@dataclass(frozen=True, slots=True)
 class Comparison:
-    """A portfolio against the market and the half and half, same months."""
+    """A portfolio against the market and a baseline portfolio, same months."""
 
     portfolio: BacktestResults
     market_mix: BacktestResults
     versus_market: SharpeDifference
-    versus_half_and_half: SharpeDifference
+    versus_baseline: SharpeDifference
     meets_goal: bool
 
 
@@ -126,7 +137,7 @@ def add_accounting_factors(
 ) -> LongHistory:
     """``history`` with the two new portfolios, after costs, and the
     three combinations, over the months every series has."""
-    cost = _ACCOUNTING_COST_PER_YEAR / MONTHS_PER_YEAR
+    cost = ACCOUNTING_COST_PER_YEAR / MONTHS_PER_YEAR
     portfolios = history.portfolios.assign(
         **{PROFITABILITY: profitability - cost, VALUE: value - cost}
     ).dropna()
@@ -139,25 +150,28 @@ def add_accounting_factors(
     )
 
 
-def compare(history: LongHistory, name: str, period: str) -> Comparison:
-    start, end = _PERIODS[period]
-    portfolio = history.measure(history.portfolios[name].truncate(start, end))
-    market = history.measure(history.market.truncate(start, end))
-    half_and_half = history.measure(history.portfolios[HALF_AND_HALF].truncate(start, end))
+def compare(history: LongHistory, name: str, baseline: str) -> Comparison:
+    portfolio = history.measure(history.portfolios[name])
+    market = history.measure(history.market)
     return Comparison(
         portfolio=portfolio,
         market_mix=spy_mix_at_same_volatility(portfolio, market, history.cash),
         versus_market=_sharpe_difference(portfolio, market),
-        versus_half_and_half=_sharpe_difference(portfolio, half_and_half),
+        versus_baseline=_sharpe_difference(
+            portfolio, history.measure(history.portfolios[baseline])
+        ),
         meets_goal=keeps_sharpe_with_smaller_drawdown(portfolio, market, history.cash),
     )
 
 
 def decide(history: LongHistory) -> Decision:
     """The verdict of the protocol; only the quarters count."""
-    by_period = {period: compare(history, QUARTERS, period) for period in _PERIODS}
-    whole = by_period[_WHOLE_HISTORY].versus_half_and_half
-    recent = by_period[_SINCE_2014].versus_half_and_half
+    by_period = {
+        period: compare(history.window(*bounds), _CONTEST.deciding, _CONTEST.baseline)
+        for period, bounds in _PERIODS.items()
+    }
+    whole = by_period[_WHOLE_HISTORY].versus_baseline
+    recent = by_period[_SINCE_2014].versus_baseline
     return Decision(
         improves_blend=whole.difference > 0.0 and recent.difference > 0.0,
         is_proven=whole.ci_low > 0.0,
@@ -205,44 +219,48 @@ def _render_report(history: LongHistory) -> str:
         "`scripts/validate_accounting_factors.py`. Only the quarters of all four decide.",
         "",
         f"- **Blend improved** (higher Sharpe than the half and half over the whole history "
-        f"and from 2014 on): **{_yes_no(decision.improves_blend)}**",
+        f"and from 2014 on): **{yes_no(decision.improves_blend)}**",
         f"- **Improvement proven** (95% interval over the whole history above zero): "
-        f"**{_yes_no(decision.is_proven)}**",
+        f"**{yes_no(decision.is_proven)}**",
         f"- **Goal reached** (Sharpe of the market or better with a smaller drawdown, in all "
-        f"three separate periods): **{_yes_no(decision.reaches_goal)}**",
+        f"three separate periods): **{yes_no(decision.reaches_goal)}**",
         "",
         "*Mix DD* is the drawdown of the market + T-bills at the portfolio's volatility.",
         "Differences of Sharpe come with their 95% interval; one that contains zero may be",
         "noise. Drawdowns are measured on month-ends.",
         "",
     ]
-    for period in _PERIODS:
-        lines += _period_section(history, period)
+    for period, bounds in _PERIODS.items():
+        lines += comparison_section(period, history.window(*bounds), _CONTEST)
     return "\n".join([*lines, *_correlation_section(history)])
 
 
-def _period_section(history: LongHistory, period: str) -> list[str]:
-    start, end = _PERIODS[period]
-    market = history.measure(history.market.truncate(start, end))
-    months = market.daily_total_returns.index
+def comparison_section(title: str, history: LongHistory, contest: Contest) -> list[str]:
+    """Every portfolio of ``history`` against its market and the baseline."""
+    market = history.measure(history.market)
+    months = history.market.index
     return [
-        f"## {period}: {months[0]:%Y-%m} to {months[-1]:%Y-%m}",
+        f"## {title}: {months[0]:%Y-%m} to {months[-1]:%Y-%m}",
         "",
         "| Portfolio | Return p.a. | Vol | Sharpe | Max DD | Mix DD | Sharpe vs market "
-        "| Sharpe vs half and half | Goal |",
+        f"| Sharpe vs {contest.baseline.lower()} | Goal |",
         "|---|---|---|---|---|---|---|---|---|",
-        f"| US market | {_figures(market)} | {market.max_drawdown:.1%} | - | - | - |",
-        *(_row(name, compare(history, name, period)) for name in history.portfolios.columns),
+        f"| {history.market_name} | {_figures(market)} | {market.max_drawdown:.1%} | - | - | - |",
+        *(
+            _row(name, compare(history, name, contest.baseline), contest)
+            for name in history.portfolios.columns
+        ),
         "",
     ]
 
 
-def _row(name: str, comparison: Comparison) -> str:
-    versus_half = "-" if name == HALF_AND_HALF else _interval(comparison.versus_half_and_half)
+def _row(name: str, comparison: Comparison, contest: Contest) -> str:
+    label = f"**{name}**" if name == contest.deciding else name
+    versus_baseline = "-" if name == contest.baseline else _interval(comparison.versus_baseline)
     return (
-        f"| {f'**{name}**' if name == QUARTERS else name} | {_figures(comparison.portfolio)} "
+        f"| {label} | {_figures(comparison.portfolio)} "
         f"| {comparison.market_mix.max_drawdown:.1%} | {_interval(comparison.versus_market)} "
-        f"| {versus_half} | {_yes_no(comparison.meets_goal)} |"
+        f"| {versus_baseline} | {yes_no(comparison.meets_goal)} |"
     )
 
 
@@ -257,7 +275,7 @@ def _interval(versus: SharpeDifference) -> str:
     return f"{versus.difference:+.2f} [{versus.ci_low:+.2f}, {versus.ci_high:+.2f}]"
 
 
-def _yes_no(passed: bool) -> str:
+def yes_no(passed: bool) -> str:
     return "yes" if passed else "no"
 
 

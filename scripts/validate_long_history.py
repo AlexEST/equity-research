@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pandas as pd
@@ -56,7 +56,7 @@ BOOTSTRAP_BLOCK_MONTHS = 12
 _BOOTSTRAP_SEED = 20261222
 
 # Gross minus net annual return of our sleeves, tiered costs, 2014-2024.
-_MOMENTUM_COST_PER_YEAR = 0.0139
+MOMENTUM_COST_PER_YEAR = 0.0139
 LOW_VOL_COST_PER_YEAR = 0.0058
 
 MOMENTUM, LOW_VOL, HALF_AND_HALF = "Momentum", "Low volatility", "Half and half"
@@ -80,6 +80,16 @@ class LongHistory:
     portfolios: pd.DataFrame
     market: pd.Series
     cash: pd.Series
+    market_name: str = "US market"
+
+    def window(self, start: str | None, end: str | None) -> LongHistory:
+        """The months from ``start`` to ``end``; ``None`` leaves a side open."""
+        return replace(
+            self,
+            portfolios=self.portfolios.truncate(start, end),
+            market=self.market.truncate(start, end),
+            cash=self.cash.truncate(start, end),
+        )
 
     def measure(self, returns: pd.Series) -> BacktestResults:
         return BacktestResults(
@@ -95,7 +105,7 @@ def load_long_history(fetcher: FrenchDataFetcher) -> LongHistory:
     low_vol = fetcher.fetch_low_vol_decile_monthly()
     portfolios = pd.DataFrame(
         {
-            MOMENTUM: momentum - _MOMENTUM_COST_PER_YEAR / MONTHS_PER_YEAR,
+            MOMENTUM: momentum - MOMENTUM_COST_PER_YEAR / MONTHS_PER_YEAR,
             LOW_VOL: low_vol - LOW_VOL_COST_PER_YEAR / MONTHS_PER_YEAR,
         }
     )
@@ -168,7 +178,7 @@ def _render_report(history: LongHistory, project: pd.DataFrame) -> str:
             "# Momentum and low volatility with delisted companies included",
             "",
             "Portfolios from the Ken French library (CRSP), after the yearly cost our own",
-            f"sleeves paid: {_MOMENTUM_COST_PER_YEAR:.2%} for momentum, "
+            f"sleeves paid: {MOMENTUM_COST_PER_YEAR:.2%} for momentum, "
             f"{LOW_VOL_COST_PER_YEAR:.2%} for low volatility. The protocol was",
             "fixed before the first run; see `scripts/validate_long_history.py`.",
             "",
