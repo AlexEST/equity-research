@@ -283,7 +283,7 @@ blend keeps selling at once.** Tiered costs, 2014-01-31 to 2026-05-08:
   With equal weights it may be noise: -0.03 [-0.08, +0.03].
 * Turnover fell by 36% to 55%, costs by much less. About half of them is
   commission with a minimum per trade, on an account of $100,000, and the
-  rule holds a third more names, each trimmed every month.
+  rule holds 32% to 41% more names, each trimmed every month.
 
 ### What this study deliberately did **not** cover
 
