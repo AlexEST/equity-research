@@ -207,6 +207,32 @@ on none did. Return a year, max drawdown and Sharpe of the main ones:
   returned 12.83% with a -19.4% drawdown from 2014 on, the market 13.20%
   with -24.8%.
 
+### Do profitability and value improve the blend?
+
+[results/accounting_factors/accounting_factors.md](results/accounting_factors/accounting_factors.md)
+adds the most profitable and the cheapest tenth of US stocks to the half
+momentum, half low volatility blend: library portfolios, delisted
+companies included, monthly from 1963-07 to 2026-10. The protocol was
+committed before the first run, and only equal parts of all four decide.
+**The blend did not improve.** Sharpe ratios after costs:
+
+| Portfolio | Whole history | Before 1994 | 1994-2013 | From 2014 on |
+| --- | ---: | ---: | ---: | ---: |
+| US market | 0.46 | 0.33 | 0.48 | 0.78 |
+| Half momentum, half low volatility | 0.60 | 0.56 | 0.57 | 0.76 |
+| **Quarters of all four** | 0.59 | 0.51 | 0.58 | 0.78 |
+| Thirds with profitability | 0.58 | 0.47 | 0.60 | 0.83 |
+| Thirds with value | 0.60 | 0.57 | 0.56 | 0.72 |
+
+* Over the whole history the quarters differ from the half and half by
+  -0.01 [-0.09, +0.07]: no visible difference either way.
+* Value hurts since 2014: 0.53 on its own, with a -53.5% drawdown.
+* The thirds with profitability met the goal in all three periods. From
+  2014 on they returned 13.74% with a -18.7% drawdown, the market 13.20%
+  with -24.8%. That is a lead to test on other data, not a result: the
+  protocol did not let this portfolio decide, and before 1994 it was worse
+  than the half and half by more than chance explains.
+
 ### What this study deliberately did **not** cover
 
 * No walk-forward / out-of-sample — there is no point doing OOS on a
