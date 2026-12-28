@@ -95,12 +95,12 @@ _COMBINATIONS: dict[str, tuple[str, ...]] = {
 
 _WHOLE_HISTORY = "Whole history"
 _SINCE_2014 = "From 2014 on"
-_SEPARATE_PERIODS: dict[str, tuple[str | None, str | None]] = {
+SEPARATE_PERIODS: dict[str, tuple[str | None, str | None]] = {
     "Before 1994": (None, "1993-12-31"),
     "1994-2013": ("1994-01-01", "2013-12-31"),
     _SINCE_2014: ("2014-01-01", None),
 }
-_PERIODS = {_WHOLE_HISTORY: (None, None), **_SEPARATE_PERIODS}
+_PERIODS = {_WHOLE_HISTORY: (None, None), **SEPARATE_PERIODS}
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,7 +175,7 @@ def decide(history: LongHistory) -> Decision:
     return Decision(
         improves_blend=whole.difference > 0.0 and recent.difference > 0.0,
         is_proven=whole.ci_low > 0.0,
-        reaches_goal=all(by_period[period].meets_goal for period in _SEPARATE_PERIODS),
+        reaches_goal=all(by_period[period].meets_goal for period in SEPARATE_PERIODS),
     )
 
 
