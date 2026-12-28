@@ -348,6 +348,36 @@ behind.** Return a year, Sharpe ratio and drawdown on month-ends:
 * The fund prices are licensed and not in git; `data/raw/funds` needs one
   CSV per fund to run `scripts/validate_real_funds.py`.
 
+### Does a plain index with gold and trend following fall less?
+
+[results/index_gold_trend/index_gold_trend.md](results/index_gold_trend/index_gold_trend.md)
+drops the stock funds that failed above: 80% US stock market, 10% gold, 10%
+trend, in dollars since 1985 and in euros since 1999. The mix was found by
+looking at the study above, so the protocol, committed before the first run,
+asks for more: the same two bars in both currencies (at most one point a
+year behind, a drawdown at least a quarter smaller) and the goal in all four
+tests. **It misses, by a little, so it is not adopted.** Return a year,
+Sharpe ratio and drawdown on month-ends:
+
+| Portfolio | In dollars, 1985-01 to 2026-05 | In euros, 1999-02 to 2026-05 |
+| --- | ---: | ---: |
+| US stock market | 12.01% / 0.61 / -50.3% | 8.94% / 0.53 / -58.2% |
+| 80% index, 20% cash | 10.42% / 0.61 / -42.2% | 7.63% / 0.53 / -46.3% |
+| **80% index, 10% gold, 10% trend** | 11.60% / 0.69 / -39.9% | 9.08% / 0.63 / -41.5% |
+
+* In euros both bars are met. In dollars the drawdown is a fifth smaller,
+  not a quarter.
+* The goal is met in three tests of four. Before 1994 the drawdown equals
+  that of the index with cash at the same volatility, -24.3%.
+* Against the index the Sharpe is higher in all four tests, and over both
+  whole spans by more than chance explains: +0.08 [+0.04, +0.13] in dollars,
+  +0.11 [+0.06, +0.16] in euros.
+* Most of the smaller drawdown again comes from holding fewer stocks. Gold
+  and trend add 2.3 points in dollars and 4.8 in euros to what cash does,
+  and 1.2 and 1.5 points of return a year.
+* The two took turns: trend carried the years before 2014, gold the years
+  since. Alone, the trend fund returned 1.91% a year from 2014 on.
+
 ### What this study deliberately did **not** cover
 
 * No walk-forward / out-of-sample — there is no point doing OOS on a
