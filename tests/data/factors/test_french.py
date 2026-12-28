@@ -17,7 +17,7 @@ import pandas as pd
 import pytest
 import respx
 
-from equity_research.data.factors.french import FrenchDataFetcher
+from equity_research.data.factors.french import FrenchDataFetcher, Region
 
 _REAL_LIKE_CSV = """This file was created by ...
 Some metadata about the construction.
@@ -272,6 +272,41 @@ def test_accounting_deciles_are_the_value_weighted_top_tenth(
         series = fetch(FrenchDataFetcher(cache_dir=tmp_path))
 
     assert series.tolist() == pytest.approx([0.05, -0.06])
+
+
+def test_regional_portfolios_are_the_biggest_stocks_of_that_region(tmp_path: Path) -> None:
+    # Real headers of the 2026-10 vintage, middle columns left out.
+    momentum = """
+  Average Value Weighted Returns -- Monthly
+,SMALL HiPRIOR,ME4 PRIOR5,BIG LoPRIOR,BIG HiPRIOR
+199011,   1.00,   2.00,   3.00,   4.00
+"""
+    profitability = """
+  Average Value Weighted Returns -- Monthly
+,SMALL HiOP,ME4 OP5,BIG LoOP,BIG HiOP
+199011,   5.00,   6.00,   7.00,   8.00
+"""
+    factors = "\n,Mkt-RF,SMB,HML,RF\n199011,   1.00,   0.00,   0.00,   0.57\n"
+    us_factors = "\n,Mkt-RF,SMB,HML,RF\n199011,   6.00,   0.00,   0.00,   0.57\n"
+    archives = {
+        "Japan_25_Portfolios_ME_Prior_12_2_CSV.zip": momentum,
+        "Japan_25_Portfolios_ME_OP_CSV.zip": profitability,
+        "Japan_3_Factors_CSV.zip": factors,
+        "F-F_Research_Data_Factors_CSV.zip": us_factors,
+    }
+    with respx.mock(base_url="https://mba.tuck.dartmouth.edu") as mock:
+        for archive, text in archives.items():
+            mock.get(f"/pages/faculty/ken.french/ftp/{archive}").mock(
+                return_value=httpx.Response(200, content=_make_zip_bytes(text))
+            )
+        fetcher = FrenchDataFetcher(cache_dir=tmp_path)
+        big_winners = fetcher.fetch_regional_momentum_monthly(Region.JAPAN)
+        big_profitable = fetcher.fetch_regional_profitability_monthly(Region.JAPAN)
+        market = fetcher.fetch_regional_market_monthly(Region.JAPAN)
+
+    assert big_winners.tolist() == pytest.approx([0.04])
+    assert big_profitable.tolist() == pytest.approx([0.08])
+    assert market.tolist() == pytest.approx([0.0157])
 
 
 def test_market_return_includes_the_risk_free_rate(tmp_path: Path) -> None:
