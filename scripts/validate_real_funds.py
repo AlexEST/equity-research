@@ -52,9 +52,23 @@ Assumptions:
 * The stock funds follow rules of their own: they hold more stocks and
   trade less often than the project's blend.
 
-The prices come from the owner's broker and are not in git; see
-``equity_research.data.factors.funds``. MTUM, USMV and SPY are in the
-project's own price store.
+What the prices turned out to be, noted before the first run:
+
+* The broker's prices of QDVA begin in September 2017, a year after the
+  fund. The euro test therefore starts in October 2017.
+* The broker has the Man fund since July 2024 only. Up to April 2025 its
+  returns come from the fund's monthly report (same class, after all
+  fees). Where both exist, single months differ by up to 2.7 points, as if
+  the broker's months ended a day earlier; nine months together differ by
+  under 1%.
+* The broker has AQMIX since April 2014. The net asset values of the
+  twelve months before come from Twelve Data. No distribution is on
+  record after 2023; if one is missing, the fund looks worse than it was.
+* The European exchanges close hours before the American ones, so the two
+  tests see different month-ends.
+
+The prices are not in git; see ``equity_research.data.factors.funds``.
+MTUM, USMV and SPY are in the project's own price store.
 Output: ``results/real_funds/real_funds.md``.
 """
 
