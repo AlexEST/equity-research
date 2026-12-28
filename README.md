@@ -260,6 +260,31 @@ profitability signal is built.** Sharpe ratios after costs:
   -29.9% in Europe (market -31.1%) and -35.3% in Japan (market -28.9%).
 * This says nothing about low volatility abroad, which was not tested.
 
+### Does it pay to sell later?
+
+[results/holding_buffer/holding_buffer.md](results/holding_buffer/holding_buffer.md)
+runs the 50/50 blend with the 10%/20% rule of Novy-Marx and Velikov (2016):
+buy a stock in the top 10% of the signal, sell it below the top 20% instead
+of at once. One rule, fixed before the first run. **It does not pay, so the
+blend keeps selling at once.** Tiered costs, 2014-01-31 to 2026-05-08:
+
+| Blend | Rule | Annualised | Sharpe | Max DD | Costs a year |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Cap weights | Sold at once | 15.96% | 0.81 | -31.5% | 0.74% |
+| | Held to the top 20% | 13.43% | 0.70 | -32.3% | 0.59% |
+| Equal weights | Sold at once | 12.87% | 0.67 | -38.4% | 0.97% |
+| | Held to the top 20% | 12.24% | 0.64 | -39.1% | 0.86% |
+| SPY | | 14.17% | 0.75 | -33.7% | |
+
+* Costs fell by 0.15 and 0.11 points a year, the return before costs by 2.68
+  and 0.74.
+* With cap weights the loss is larger than chance explains: the Sharpe
+  difference is -0.11 [-0.19, -0.03], and the blend no longer beats SPY.
+  With equal weights it may be noise: -0.03 [-0.08, +0.03].
+* Turnover fell by 36% to 55%, costs by much less. About half of them is
+  commission with a minimum per trade, on an account of $100,000, and the
+  rule holds a third more names, each trimmed every month.
+
 ### What this study deliberately did **not** cover
 
 * No walk-forward / out-of-sample — there is no point doing OOS on a
