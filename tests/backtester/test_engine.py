@@ -13,6 +13,7 @@ checks that:
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import date
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from equity_research.backtester.rates import FlatRateProvider
 from equity_research.backtester.scheduling import BacktestConfig
 from equity_research.data.ingestion.eodhd.storage import PRICES_SCHEMA, PricesStorage
 from equity_research.portfolio.base import PortfolioConstructor
+from equity_research.portfolio.decile import LongOnlyDecile
 from equity_research.universe.rules import (
     UniverseBuilder,
     UniverseCandidate,
@@ -55,7 +57,13 @@ class _EqualWeightAll(PortfolioConstructor):
     def net_exposure(self) -> float:
         return 1.0
 
-    def construct(self, signal: pd.Series, *, as_of: date) -> pd.Series:
+    def construct(
+        self,
+        signal: pd.Series,
+        *,
+        as_of: date,
+        held: Collection[int] = (),  # noqa: ARG002
+    ) -> pd.Series:
         self.asked_as_of.append(as_of)
         clean = signal.dropna()
         if clean.empty:
@@ -319,6 +327,68 @@ def test_drifted_weights_drive_cost_on_unchanged_targets(tmp_path: Path) -> None
     assert (results.turnover_per_rebalance > 0).all()
 
 
+@pytest.mark.parametrize(
+    ("hold_deciles", "expected_books"),
+    [
+        pytest.param(1, [{1, 2, 3, 4, 5}, {6, 7, 8, 9, 10}, {1, 2, 3, 4, 5}], id="no buffer"),
+        pytest.param(2, [{1, 2, 3, 4, 5}, set(range(1, 11)), set(range(1, 11))], id="buffer"),
+    ],
+)
+def test_the_constructor_learns_what_the_book_holds(
+    tmp_path: Path, hold_deciles: int, expected_books: list[set[int]]
+) -> None:
+    """Names 1-5 and 6-10 swap the first and the second decile every
+    month. Without a buffer the whole book is swapped with them; a
+    two-decile hold range buys the newcomers and sells nobody."""
+    storage = PricesStorage(tmp_path / "parquet")
+    ids = range(1, 51)
+    sessions = pd.bdate_range("2024-01-01", "2024-04-15")
+    for sid in ids:
+        bars = [(day.date(), 100.0) for day in sessions]
+        _seed_history(storage, security_id=sid, ticker=f"S{sid}", bars=bars)
+    candidates = [
+        UniverseCandidate(
+            security_id=sid,
+            asset_type="common_stock",
+            delisting_date=None,
+            listing_first_bar=date(2010, 1, 1),
+            close_t_minus_1=100.0,
+            shares_outstanding=50_000_000.0,
+            adv_60d=10_000_000.0,
+        )
+        for sid in ids
+    ]
+
+    def alternating_signal(as_of: date, universe: set[int]) -> pd.Series:
+        ranks = pd.Series({sid: -float(sid) for sid in universe})
+        if as_of.month % 2 == 0:
+            ranks.loc[list(range(6, 11))] += 100.0
+        return ranks
+
+    engine = BacktestEngine(
+        config=BacktestConfig(rebalance_frequency="monthly"),
+        deps=EngineDependencies(
+            universe_builder=UniverseBuilder(
+                config=UniverseConfig(max_universe_size=None),
+                data=_FakeUniverseDataAccess(candidates),
+            ),
+            portfolio=LongOnlyDecile(hold_deciles=hold_deciles),
+            cost_model=TransactionCostModel(),
+            rate_provider=FlatRateProvider(annual_rate=0.0),
+            prices_storage=storage,
+            signal_fn=alternating_signal,
+        ),
+    )
+
+    results = engine.run(start=date(2024, 1, 1), end=date(2024, 4, 15))
+
+    after_each_trade = results.weights_history[
+        ~results.weights_history.index.duplicated(keep="last")
+    ].loc[pd.to_datetime(results.turnover_per_rebalance.index)]
+    books = [{int(sid) for sid in row[row > 0].index} for _, row in after_each_trade.iterrows()]
+    assert books == expected_books
+
+
 def test_engine_returns_empty_results_for_empty_window(tmp_path: Path) -> None:
     """A window with no rebalance dates -> empty results dataclass."""
     storage = PricesStorage(tmp_path / "parquet")
@@ -362,7 +432,13 @@ class _FixedWeights(PortfolioConstructor):
     def net_exposure(self) -> float:
         return float(self._weights.sum())
 
-    def construct(self, signal: pd.Series, *, as_of: date) -> pd.Series:  # noqa: ARG002
+    def construct(
+        self,
+        signal: pd.Series,  # noqa: ARG002
+        *,
+        as_of: date,  # noqa: ARG002
+        held: Collection[int] = (),  # noqa: ARG002
+    ) -> pd.Series:
         return self._weights.copy()
 
 
