@@ -81,6 +81,18 @@ class Settings(BaseSettings):
     # validation scripts). Public, no key; cached so reruns stay offline.
     french_cache_dir: Path = Path("data/raw/french")
 
+    # ----- Gold and trend following -----
+    # World Bank and SPDR Gold Shares; AQR's time-series momentum factor.
+    # Public, no key. Not all of the files may be passed on.
+    gold_cache_dir: Path = Path("data/raw/gold")
+    aqr_cache_dir: Path = Path("data/raw/aqr")
+
+    # ----- Real funds in euros and dollars -----
+    # Prices saved by hand from the broker, one CSV per fund; the overnight
+    # euro rate from the European Central Bank. No key.
+    funds_dir: Path = Path("data/raw/funds")
+    ecb_cache_dir: Path = Path("data/raw/ecb")
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

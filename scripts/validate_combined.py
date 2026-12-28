@@ -37,6 +37,10 @@ fixed on 2026-12-22 before its first run:
   SPY + T-bill mix of the same volatility. The sleeves and the timed
   versions are shown for context and do not count as a pass.
 
+``--hold-deciles 2`` sells a name only when it leaves the top two deciles
+of the signal, not as soon as it leaves the top one. The protocol for that
+variant is in ``validate_holding_buffer.py``.
+
 Outputs (under ``results/momentum_lowvol_combined/``):
 * ``momentum_lowvol_combined.md`` — the report
 * ``equity_combined.png`` — combined gross + net + each sleeve + SPY
@@ -46,6 +50,10 @@ Outputs (under ``results/momentum_lowvol_combined/``):
   (reset to 0.5/0.5 on each monthly rebalance)
 * ``daily_returns.csv`` — net daily returns of both sleeves and the
   combined book, the input of ``validate_timing.py``
+* ``gross_returns.csv`` — the same before all costs
+* ``trading.csv`` — turnover, number of names and commission of both
+  sleeves at each rebalance; with the gross returns, the input of
+  ``validate_holding_buffer.py``
 
 Prerequisites:
 
@@ -60,8 +68,8 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import cache
 from pathlib import Path
@@ -109,6 +117,8 @@ from equity_research.universe.rules import UniverseBuilder, UniverseConfig
 _log = get_logger(__name__)
 
 DAILY_RETURNS_FILE = "daily_returns.csv"
+GROSS_RETURNS_FILE = "gross_returns.csv"
+TRADING_FILE = "trading.csv"
 _MIN_OBS_FOR_STD = 2
 _TRADING_DAYS_PER_YEAR = 252
 
@@ -189,9 +199,7 @@ def main(argv: list[str] | None = None) -> int:
 
         market_caps = cache(lambda: _load_market_caps(session, prices))
         cost_factory = _build_cost_factory(mode=args.cost_model, market_caps=market_caps)
-        portfolio = _build_portfolio(
-            weighting=args.weighting, session=session, market_caps=market_caps
-        )
+        portfolio = _build_portfolio(args=args, session=session, market_caps=market_caps)
 
         _log.info("combined.sleeve.start", sleeve="momentum")
         m_results = _run_sleeve(
@@ -234,13 +242,27 @@ def main(argv: list[str] | None = None) -> int:
         usmv_returns=usmv_returns,
         output_dir=output_dir,
     )
-    pd.DataFrame(
-        {
-            "momentum": m_results.daily_total_returns,
-            "low_vol": lv_results.daily_total_returns,
-            "combined": combined.net_returns,
-        }
-    ).to_csv(output_dir / DAILY_RETURNS_FILE, index_label="date")
+    m_gross, lv_gross = before_costs(m_results), before_costs(lv_results)
+    combined_gross = _combine_sleeves(
+        m_results=m_gross,
+        lv_results=lv_gross,
+        initial_capital=args.initial_capital,
+        sleeve_transfer_bps=0.0,
+    )
+    for file_name, momentum, low_vol, blend in (
+        (DAILY_RETURNS_FILE, m_results, lv_results, combined),
+        (GROSS_RETURNS_FILE, m_gross, lv_gross, combined_gross),
+    ):
+        pd.DataFrame(
+            {
+                "momentum": momentum.daily_total_returns,
+                "low_vol": low_vol.daily_total_returns,
+                "combined": blend.net_returns,
+            }
+        ).to_csv(output_dir / file_name, index_label="date")
+    trading_log({"momentum": m_results, "low_vol": lv_results}).to_csv(
+        output_dir / TRADING_FILE, index_label="date"
+    )
     report_path = output_dir / "momentum_lowvol_combined.md"
     report_path.write_text(
         _render_report(
@@ -275,6 +297,8 @@ def _default_output_dir(args: argparse.Namespace) -> Path:
         parts.append(f"top{args.max_universe_size}")
     if args.weighting != "equal":
         parts.append(f"{args.weighting}_weighted")
+    if args.hold_deciles != 1:
+        parts.append(f"hold{args.hold_deciles}")
     return Path("results") / "_".join(parts)
 
 
@@ -286,16 +310,17 @@ def _load_market_caps(session: sa.orm.Session, prices: PriceHistory) -> MCapLook
 
 
 def _build_portfolio(
-    *, weighting: str, session: sa.orm.Session, market_caps: Callable[[], MCapLookup]
+    *, args: argparse.Namespace, session: sa.orm.Session, market_caps: Callable[[], MCapLookup]
 ) -> PortfolioConstructor:
-    if weighting == "equal":
-        return LongOnlyDecile()
+    if args.weighting == "equal":
+        return LongOnlyDecile(hold_deciles=args.hold_deciles)
     issuers = session.execute(
         sa.select(Security.security_id, Security.cik).where(Security.cik.is_not(None))
     )
     return CapWeightedLongOnlyDecile(
         market_caps=market_caps(),
         issuer_by_id={security_id: cik for security_id, cik in issuers if cik is not None},
+        hold_deciles=args.hold_deciles,
     )
 
 
@@ -429,6 +454,31 @@ def _combine_sleeves(
         sleeve_transfer_cost_total=transfer_cost_total,
         n_rebalances=n_rebalances,
     )
+
+
+# ----- trading -----------------------------------------------------------
+
+
+def before_costs(results: BacktestResults) -> BacktestResults:
+    return replace(results, daily_total_returns=results.daily_gross_returns)
+
+
+def trading_log(sleeves: Mapping[str, BacktestResults]) -> pd.DataFrame:
+    """Each rebalance by sleeve: turnover, number of names right after it,
+    and the commission as a share of the sleeve's value."""
+    columns = {}
+    for sleeve, results in sleeves.items():
+        turnover = results.turnover_per_rebalance
+        turnover = turnover.set_axis(pd.to_datetime(turnover.index))
+        # A rebalance day closes one holding period and opens the next.
+        opened_that_day = ~results.weights_history.index.duplicated(keep="last")
+        names = (results.weights_history[opened_that_day] > 0.0).sum(axis=1)
+        columns[f"{sleeve}_turnover"] = turnover
+        columns[f"{sleeve}_names"] = names.loc[turnover.index]
+        costs = results.costs_per_rebalance
+        value_before_trade = results.daily_portfolio_value.loc[costs.index] + costs["total"]
+        columns[f"{sleeve}_commission"] = costs["commission"] / value_before_trade
+    return pd.DataFrame(columns)
 
 
 # ----- ETF daily returns -------------------------------------------------
@@ -688,6 +738,17 @@ _WEIGHTING_TEXT = {
     "equal": "equal",
     "cap": "market cap, an issuer's cap split between its share classes",
 }
+
+
+def _holding_text(hold_deciles: int) -> str:
+    if hold_deciles == 1:
+        return ""
+    return (
+        "\n**Holding:** bought in the top 10% of the signal, "
+        f"sold below the top {hold_deciles}0%."
+    )
+
+
 _COST_TEXT = {
     "flat": "10 bps round-trip on every name",
     "tiered": "6 to 30 bps round-trip by market cap (`MCapTieredCostConfig`)",
@@ -784,7 +845,7 @@ def _render_report(
 {universe_config.buffer_band_pct:.0%} buffer band; price >= ${universe_config.min_price:.0f},
 ADV60 >= ${universe_config.min_adv_60d:,.0f}, mcap >= ${universe_config.min_market_cap:,.0f}.
 **Rebalance:** monthly (both sleeves) + capital reset to 50/50 on the same dates.
-**Weights inside each sleeve:** {_WEIGHTING_TEXT[args.weighting]}.
+**Weights inside each sleeve:** {_WEIGHTING_TEXT[args.weighting]}.{_holding_text(args.hold_deciles)}
 **Sleeve costs:** {_COST_TEXT[args.cost_model]}.
 **Sleeve-to-sleeve transfer:** **{args.sleeve_transfer_bps:.1f} bps** on each
 50/50 reset, applied to the dollars that actually move.
@@ -1032,6 +1093,12 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=tuple(_WEIGHTING_TEXT),
         default="equal",
         help="Weights inside each sleeve: equal, or by market cap.",
+    )
+    parser.add_argument(
+        "--hold-deciles",
+        type=int,
+        default=1,
+        help="Sell a name when it leaves this many top deciles of the signal (default: 1).",
     )
     parser.add_argument(
         "--max-universe-size",

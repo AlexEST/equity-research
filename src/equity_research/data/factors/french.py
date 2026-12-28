@@ -9,13 +9,15 @@ new header. Values are quoted as **percent** (so ``0.18`` means
 
 This module pulls a few monthly series — UMD (momentum), RF (the
 1-month T-bill return) and the market from the 3-factor file, and the
-value-weighted top momentum and lowest-volatility deciles — and the
-daily market from the daily 3-factor file. It parses the first section
+value-weighted top deciles by momentum, low volatility, profitability and
+value — and the daily market from the daily 3-factor file. It parses the first section
 with the wanted column, converts to decimals, and caches each as its own
 parquet on disk so subsequent runs do not re-download. The library is
 built on CRSP, which keeps delisted companies and their final returns,
-so these portfolios have no survivorship bias. Periods the library marks
-as missing (``-99.99`` / ``-999``) are dropped, not parsed as returns.
+so these portfolios have no survivorship bias. The regional files are
+built on Bloomberg data and do not say how they treat delisted companies.
+Periods the library marks as missing (``-99.99`` / ``-999``) are dropped,
+not parsed as returns.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ import io
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 
 import httpx
@@ -36,6 +39,13 @@ _log = get_logger(__name__)
 _DEFAULT_BASE_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp"
 _PERCENT_TO_DECIMAL = 100.0
 _MISSING_VALUE_SENTINELS = frozenset({-99.99, -999.0})
+
+
+class Region(StrEnum):
+    """Regions outside the US, spelled as in the library's file names."""
+
+    EUROPE = "Europe"
+    JAPAN = "Japan"
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,12 +73,18 @@ _MARKET_EXCESS_DAILY = _Series(
     name="mkt_rf",
     frequency="daily",
 )
-# Both portfolio files list the value-weighted section first.
+# All portfolio files list the value-weighted section first.
 _MOMENTUM_TOP_DECILE = _Series(
     archive="10_Portfolios_Prior_12_2_CSV.zip", column="Hi PRIOR", name="momentum_top_decile"
 )
 _LOW_VOL_DECILE = _Series(
     archive="Portfolios_Formed_on_VAR_CSV.zip", column="Lo 10", name="low_vol_decile"
+)
+_PROFITABILITY_TOP_DECILE = _Series(
+    archive="Portfolios_Formed_on_OP_CSV.zip", column="Hi 10", name="profitability_top_decile"
+)
+_VALUE_TOP_DECILE = _Series(
+    archive="Portfolios_Formed_on_BE-ME_CSV.zip", column="Hi 10", name="value_top_decile"
 )
 
 
@@ -116,6 +132,57 @@ class FrenchDataFetcher:
         """Return the value-weighted tenth of stocks with the lowest
         60-day variance, re-formed monthly (decimal, gross of costs)."""
         return self._fetch(_LOW_VOL_DECILE, force_refresh=force_refresh)
+
+    def fetch_profitability_top_decile_monthly(self, *, force_refresh: bool = False) -> pd.Series:
+        """Return the value-weighted tenth of stocks with the highest
+        operating profit to book equity, re-formed each June on the prior
+        fiscal year (decimal per month, gross of costs)."""
+        return self._fetch(_PROFITABILITY_TOP_DECILE, force_refresh=force_refresh)
+
+    def fetch_value_top_decile_monthly(self, *, force_refresh: bool = False) -> pd.Series:
+        """Return the value-weighted tenth of stocks with the highest book
+        to market equity, re-formed each June on the prior fiscal year
+        (decimal per month, gross of costs)."""
+        return self._fetch(_VALUE_TOP_DECILE, force_refresh=force_refresh)
+
+    def fetch_regional_market_monthly(self, region: Region) -> pd.Series:
+        """Return the value-weighted return of a region's stocks in US
+        dollars (decimal per month, US T-bill included), from July 1990."""
+        excess = self._fetch(
+            _Series(
+                archive=f"{region}_3_Factors_CSV.zip",
+                column="Mkt-RF",
+                name=f"{region.lower()}_mkt_rf",
+            ),
+            force_refresh=False,
+        )
+        return (excess + self.fetch_rf_monthly()).dropna().rename(f"{region.lower()}_market")
+
+    def fetch_regional_momentum_monthly(self, region: Region) -> pd.Series:
+        """Return the value-weighted fifth of a region's biggest stocks
+        with the best 12-2 month return, re-formed monthly (US dollars,
+        decimal per month, gross of costs), from November 1990."""
+        return self._fetch(
+            _Series(
+                archive=f"{region}_25_Portfolios_ME_Prior_12_2_CSV.zip",
+                column="BIG HiPRIOR",
+                name=f"{region.lower()}_big_momentum",
+            ),
+            force_refresh=False,
+        )
+
+    def fetch_regional_profitability_monthly(self, region: Region) -> pd.Series:
+        """Return the value-weighted fifth of a region's biggest stocks
+        with the highest operating profit to book equity, re-formed each
+        June (US dollars, decimal per month, gross of costs), from July 1990."""
+        return self._fetch(
+            _Series(
+                archive=f"{region}_25_Portfolios_ME_OP_CSV.zip",
+                column="BIG HiOP",
+                name=f"{region.lower()}_big_profitability",
+            ),
+            force_refresh=False,
+        )
 
     def _fetch(self, spec: _Series, *, force_refresh: bool) -> pd.Series:
         cache_path = self._cache_dir / spec.cache_file
@@ -205,4 +272,4 @@ def _parse_day(cell: str) -> pd.Timestamp | None:
         return None
 
 
-__all__ = ["FrenchDataFetcher"]
+__all__ = ["FrenchDataFetcher", "Region"]

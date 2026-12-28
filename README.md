@@ -6,7 +6,8 @@ fundamentals, and an explicit-cost backtester. Built single-user,
 research-grade.
 
 **Status:** platform complete (data layer + backtester + walk-forward
-+ reporting); first research cycle is closed — see
++ reporting). The first research cycle and the follow-up studies are
+closed. None found a portfolio that clearly beats a plain index fund — see
 [Research findings](#research-findings) below for the honest summary.
 
 > **Known limit: survivorship bias.** The database lists 16,319 delisted
@@ -58,9 +59,27 @@ live in [docs/data-sources.md](docs/data-sources.md).
 
 ## Research findings
 
-A clean negative result, recorded here so future me does not re-run
-the same study expecting a different answer. The full decision
-document with all numbers and CIs is at
+Mostly negative results, recorded here so future me does not re-run
+the same studies expecting a different answer. In every study after the
+first, the rules were committed before the first run, and near misses
+count as misses.
+
+| Question | Answer |
+| --- | --- |
+| [Do momentum and low volatility beat SPY after costs?](#setup) | No. Every alpha is indistinguishable from zero, and the factor ETFs have higher Sharpe ratios. |
+| [Does market timing help?](#does-market-timing-help) | No. The chosen rule cut the drawdown, and the Sharpe with it. |
+| [Do the ideas hold once delisted companies are counted?](#do-the-ideas-hold-once-delisted-companies-are-counted) | Not lately. The edge comes from before 1994. |
+| [Does the blend beat SPY with market-cap weights?](#does-the-blend-beat-spy-with-market-cap-weights) | It was ahead in both periods, but by no more than chance explains. |
+| [Can the index return be had with a smaller drawdown?](#can-the-index-return-be-had-with-a-smaller-drawdown) | No. None of five portfolios met the goal from 2014 on. |
+| [Do profitability and value improve the blend?](#do-profitability-and-value-improve-the-blend) | No. |
+| [Does profitability help momentum in Europe and Japan?](#does-profitability-help-momentum-in-europe-and-japan) | No. |
+| [Does it pay to sell later?](#does-it-pay-to-sell-later) | No. It saves costs and loses more in return. |
+| [Do gold and trend following make the drawdown smaller?](#do-gold-and-trend-following-make-the-drawdown-smaller) | A near miss: seven of eight conditions met. |
+| [Does the 80/10/10 mix hold up with funds one can buy?](#does-the-801010-mix-hold-up-with-funds-one-can-buy) | No. The drawdown shrinks, but the return falls too far behind. |
+| [Does a plain index with gold and trend following fall less?](#does-a-plain-index-with-gold-and-trend-following-fall-less) | A near miss: enough in euros, not in dollars. |
+
+The first study takes up the next three sections; each later one has its
+own. The first study's decision document with all numbers and CIs is at
 [results/step_2_realistic_costs_decision.md](results/step_2_realistic_costs_decision.md).
 
 ### Setup
@@ -207,13 +226,186 @@ on none did. Return a year, max drawdown and Sharpe of the main ones:
   returned 12.83% with a -19.4% drawdown from 2014 on, the market 13.20%
   with -24.8%.
 
-### What this study deliberately did **not** cover
+### Do profitability and value improve the blend?
 
-* No walk-forward / out-of-sample — there is no point doing OOS on a
-  near-zero in-sample point estimate.
+[results/accounting_factors/accounting_factors.md](results/accounting_factors/accounting_factors.md)
+adds the most profitable and the cheapest tenth of US stocks to the half
+momentum, half low volatility blend: library portfolios, delisted
+companies included, monthly from 1963-07 to 2026-10. The protocol was
+committed before the first run, and only equal parts of all four decide.
+**The blend did not improve.** Sharpe ratios after costs:
+
+| Portfolio | Whole history | Before 1994 | 1994-2013 | From 2014 on |
+| --- | ---: | ---: | ---: | ---: |
+| US market | 0.46 | 0.33 | 0.48 | 0.78 |
+| Half momentum, half low volatility | 0.60 | 0.56 | 0.57 | 0.76 |
+| **Quarters of all four** | 0.59 | 0.51 | 0.58 | 0.78 |
+| Thirds with profitability | 0.58 | 0.47 | 0.60 | 0.83 |
+| Thirds with value | 0.60 | 0.57 | 0.56 | 0.72 |
+
+* Over the whole history the quarters differ from the half and half by
+  -0.01 [-0.09, +0.07]: no visible difference either way.
+* Value hurts since 2014: 0.53 on its own, with a -53.5% drawdown.
+* The thirds with profitability met the goal in all three periods. From
+  2014 on they returned 13.74% with a -18.7% drawdown, the market 13.20%
+  with -24.8%. That is a lead to test on other data, not a result: the
+  protocol did not let this portfolio decide, and before 1994 it was worse
+  than the half and half by more than chance explains. The next section
+  tests it.
+
+### Does profitability help momentum in Europe and Japan?
+
+[results/profitability_abroad/profitability_abroad.md](results/profitability_abroad/profitability_abroad.md)
+tests that lead on two markets that did not suggest it: big stocks from the
+Ken French library, monthly in US dollars from 1990-11 to 2026-10. The
+library has no low-volatility portfolios there, so the question is narrower:
+is momentum better off with profitability in its other half than with the
+index? The protocol was committed before the first run. **It is not, so no
+profitability signal is built.** Sharpe ratios after costs:
+
+| Portfolio | Europe before 2014 | Europe from 2014 on | Japan before 2014 | Japan from 2014 on | Both, whole history |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Regional market | 0.40 | 0.37 | 0.00 | 0.50 | 0.29 |
+| Momentum | 0.43 | 0.35 | -0.03 | 0.32 | 0.26 |
+| Profitability | 0.49 | 0.36 | -0.01 | 0.30 | 0.29 |
+| **Half momentum, half profitability** | 0.47 | 0.37 | -0.02 | 0.33 | 0.28 |
+| Half momentum, half index | 0.44 | 0.37 | -0.02 | 0.42 | 0.29 |
+
+* Profitability had to win in Europe from 2014 on, in Japan from 2014 on and
+  in both over the whole history. It won in none of the three.
+* Over the whole history the difference is 0.00 [-0.07, +0.05]: no visible
+  difference either way, not proof that profitability is useless.
+* The goal was met in Europe before 2014 only. From 2014 on the drawdown was
+  -29.9% in Europe (market -31.1%) and -35.3% in Japan (market -28.9%).
+* This says nothing about low volatility abroad, which was not tested.
+
+### Does it pay to sell later?
+
+[results/holding_buffer/holding_buffer.md](results/holding_buffer/holding_buffer.md)
+runs the 50/50 blend with the 10%/20% rule of Novy-Marx and Velikov (2016):
+buy a stock in the top 10% of the signal, sell it below the top 20% instead
+of at once. One rule, fixed before the first run. **It does not pay, so the
+blend keeps selling at once.** Tiered costs, 2014-01-31 to 2026-05-08:
+
+| Blend | Rule | Annualised | Sharpe | Max DD | Costs a year |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Cap weights | Sold at once | 15.96% | 0.81 | -31.5% | 0.74% |
+| | Held to the top 20% | 13.43% | 0.70 | -32.3% | 0.59% |
+| Equal weights | Sold at once | 12.87% | 0.67 | -38.4% | 0.97% |
+| | Held to the top 20% | 12.24% | 0.64 | -39.1% | 0.86% |
+| SPY | | 14.17% | 0.75 | -33.7% | |
+
+* Costs fell by 0.15 and 0.11 points a year, the return before costs by 2.68
+  and 0.74.
+* With cap weights the loss is larger than chance explains: the Sharpe
+  difference is -0.11 [-0.19, -0.03], and the blend no longer beats SPY.
+  With equal weights it may be noise: -0.03 [-0.08, +0.03].
+* Turnover fell by 36% to 55%, costs by much less. About half of them is
+  commission with a minimum per trade, on an account of $100,000, and the
+  rule holds 32% to 41% more names, each trimmed every month.
+
+### Do gold and trend following make the drawdown smaller?
+
+[results/gold_and_trend/gold_and_trend.md](results/gold_and_trend/gold_and_trend.md)
+moves a fifth of the blend into gold and a trend-following fund, half each.
+The same fifth in T-bills makes the drawdown smaller for free, so the mix had
+to beat that, with a higher Sharpe and a smaller drawdown in each of four
+tests fixed before the first run. **It missed one of these eight conditions,
+narrowly, so by the protocol it is not adopted.** Sharpe ratio and drawdown
+on month-ends, trend after assumed trading costs and fees:
+
+| Portfolio | Library 1985-1993 | Library 1994-2013 | Library from 2014 on | Own blend, cap weights, from 2014-02 |
+| --- | ---: | ---: | ---: | ---: |
+| Index | 0.63 / -29.9% | 0.48 / -50.3% | 0.81 / -24.8% | 0.85 / -23.9% |
+| Blend alone | 0.85 / -25.2% | 0.57 / -43.4% | 0.82 / -19.4% | 0.93 / -20.4% |
+| 80% blend, 20% T-bills | 0.85 / -20.2% | 0.57 / -36.0% | 0.82 / -15.6% | 0.93 / -16.4% |
+| **80% blend, 10% gold, 10% trend** | 0.91 / -20.5% | 0.65 / -33.5% | 0.89 / -14.4% | 0.99 / -15.3% |
+
+* The miss is the drawdown before 1994: -20.5% against -20.2% with T-bills.
+* The Sharpe is higher in all four tests, and over the library's whole span
+  by more than chance explains: +0.07 [+0.03, +0.12]. The goal is met in all
+  four, but so it is by the blend alone and with T-bills.
+* Most of the smaller drawdown comes from holding fewer stocks. For the own
+  blend T-bills take off 4.0 points, gold and trend 1.1 more. What they add
+  is mainly return: 13.95% a year against 12.76% (SPY 13.98%).
+* The two did not work at the same time. A fifth in trend alone added 0.15
+  and 0.12 to the Sharpe before 2014 and 0.01 after; a fifth in gold alone
+  -0.05 and +0.03 before and 0.12 after. Gold was picked knowing that it had
+  just risen, so its good years prove little.
+* Before December 2004 gold is a monthly average price, which understates its
+  swings, and the 1% a year for trading the trend factor is a guess.
+
+### Does the 80/10/10 mix hold up with funds one can buy?
+
+[results/real_funds/real_funds.md](results/real_funds/real_funds.md) builds
+the mix of the previous section from real funds: 40% momentum, 40% low
+volatility, 10% gold, 10% trend. The test in euros, with funds sold in
+Europe, decides; American funds in dollars reach further back. The protocol
+was committed before the first run. The mix had to stay within one point a
+year of the S&P 500 fund and make the drawdown at least a quarter smaller.
+**It does not hold up: the drawdown shrinks, but the return falls too far
+behind.** Return a year, Sharpe ratio and drawdown on month-ends:
+
+| Portfolio | In euros, 2017-10 to 2026-11 | In dollars, 2013-05 to 2026-04 |
+| --- | ---: | ---: |
+| S&P 500 fund | 14.89% / 0.96 / -17.6% | 14.21% / 0.88 / -23.9% |
+| Half momentum fund, half low-volatility fund | 12.69% / 0.83 / -16.9% | 12.95% / 0.87 / -22.2% |
+| 80% of that, 20% cash | 10.44% / 0.83 / -13.7% | 10.76% / 0.87 / -17.9% |
+| **80% of that, 10% gold, 10% trend** | 12.05% / 0.94 / -13.0% | 11.92% / 0.95 / -15.9% |
+
+* The mix trails by 2.8 points a year in euros and 2.3 in dollars. The
+  stock funds alone trail by 2.2 and 1.3: the lead of the project's own
+  blend, 1.4 points on month-ends, is not to be had with these funds.
+* In euros the index with cash, at the volatility of the mix, has a
+  drawdown of -14.4% and the Sharpe of the index, 0.96. The mix gains 1.4
+  points of drawdown over it and has a Sharpe of 0.94.
+* Gold and trend did help once more: +0.11 [+0.00, +0.22] in Sharpe over
+  cash in euros, +0.08 [-0.03, +0.18] in dollars. In euros that was gold;
+  the trend fund returned 2.52% a year with a drawdown of -33.5%.
+* Nine and thirteen years prove little: every interval against the index
+  contains zero. Commissions and taxes of the owner are left out.
+* The fund prices are licensed and not in git; `data/raw/funds` needs one
+  CSV per fund to run `scripts/validate_real_funds.py`.
+
+### Does a plain index with gold and trend following fall less?
+
+[results/index_gold_trend/index_gold_trend.md](results/index_gold_trend/index_gold_trend.md)
+drops the stock funds that failed above: 80% US stock market, 10% gold, 10%
+trend, in dollars since 1985 and in euros since 1999. The mix was found by
+looking at the study above, so the protocol, committed before the first run,
+asks for more: the same two bars in both currencies (at most one point a
+year behind, a drawdown at least a quarter smaller) and the goal in all four
+tests. **It misses, by a little, so it is not adopted.** Return a year,
+Sharpe ratio and drawdown on month-ends:
+
+| Portfolio | In dollars, 1985-01 to 2026-05 | In euros, 1999-02 to 2026-05 |
+| --- | ---: | ---: |
+| US stock market | 12.01% / 0.61 / -50.3% | 8.94% / 0.53 / -58.2% |
+| 80% index, 20% cash | 10.42% / 0.61 / -42.2% | 7.63% / 0.53 / -46.3% |
+| **80% index, 10% gold, 10% trend** | 11.60% / 0.69 / -39.9% | 9.08% / 0.63 / -41.5% |
+
+* In euros both bars are met. In dollars the drawdown is a fifth smaller,
+  not a quarter.
+* The goal is met in three tests of four. Before 1994 the drawdown equals
+  that of the index with cash at the same volatility, -24.3%.
+* Against the index the Sharpe is higher in all four tests, and over both
+  whole spans by more than chance explains: +0.08 [+0.04, +0.13] in dollars,
+  +0.11 [+0.06, +0.16] in euros.
+* Most of the smaller drawdown again comes from holding fewer stocks. Gold
+  and trend add 2.3 points in dollars and 4.8 in euros to what cash does,
+  and 1.2 and 1.5 points of return a year.
+* The two took turns: trend carried the years before 2014, gold the years
+  since. Alone, the trend fund returned 1.91% a year from 2014 on.
+
+### What the studies deliberately did **not** cover
+
+* No walk-forward / out-of-sample for the single factors — there is no
+  point doing OOS on a near-zero in-sample point estimate.
 * No search across formation / holding period variations — motivated
-  parameter search at this point.
-* No multi-factor blends beyond two — same reason.
+  parameter search at this point. The one later selling rule came from a
+  paper.
+* No blends of more than two factors on our own data. Profitability and
+  value were tried on library portfolios only and did not earn a signal.
 * No tax modelling — adding it would only sharpen the negative
   conclusion (top-decile rebalances realise short-term gains).
 
@@ -233,12 +425,12 @@ Libraries are added per build step, not up-front, to keep the dependency surface
 
 Prerequisites: Python 3.12+ (uv will manage the actual interpreter), [uv](https://github.com/astral-sh/uv), Docker Desktop, Git.
 
-> **Repo layout note:** the GitHub repo `AlexEST/equity-research` is the parent workspace; the Python project lives in the `equity-research/` subfolder. All commands below run inside that subfolder.
+All commands below run in the root of the repository.
 
 ```powershell
-# 1. clone (the GitHub repo is the parent; project lives one level down)
-git clone https://github.com/AlexEST/equity-research.git quant-research
-cd quant-research/equity-research
+# 1. clone
+git clone https://github.com/AlexEST/equity-research.git
+cd equity-research
 
 # 2. install deps (creates .venv with Python 3.12 pinned via uv)
 uv sync
@@ -299,7 +491,7 @@ uv run python -m scripts.resolve_ciks --apply
 uv run python -m scripts.select_backfill_scope
 
 # 5. EDGAR: ingest fundamentals for every CIK in the scope CSV.
-uv run python -m scripts.ingest_edgar \
+uv run python -m scripts.ingest_edgar `
     --cik-file data/edgar_backfill_scope.csv --commit-per-cik
 
 # 6. (Optional) Seed and price benchmark ETFs used by the combined report.
@@ -328,24 +520,62 @@ uv run python -m scripts.validate_factor --factor low_vol
 uv run python -m scripts.validate_factor --factor momentum --cost-model tiered
 
 # Top-200 large-cap-only check.
-uv run python -m scripts.validate_factor \
+uv run python -m scripts.validate_factor `
     --factor momentum --cost-model tiered --max-universe-size 200
 
 # Combined 50/50 momentum + low-vol portfolio with monthly capital reset.
 uv run python -m scripts.validate_combined
 uv run python -m scripts.validate_combined --cost-model tiered
 
-# The blend with market-cap weights against SPY, 2014-2024 and from 2025.
-uv run python -m scripts.validate_combined --cost-model tiered --weighting equal \
-    --end 2026-05-08 --output-dir results/blend_vs_spy/equal
-uv run python -m scripts.validate_combined --cost-model tiered --weighting cap \
-    --end 2026-05-08 --output-dir results/blend_vs_spy/cap
-uv run python -m scripts.validate_blend
 ```
 
 Each run writes a Markdown report, three PNGs, and a CSV of universe
 sizes per rebalance. The cross-variant summary (`<factor>_strategy_summary.md`)
 sits next to the per-variant report dirs.
+
+### Rerun the later studies
+
+Each script writes one Markdown report to `results/<study>/`. Its docstring
+holds the protocol.
+
+```powershell
+# Public downloads only, no database.
+uv run python -m scripts.validate_smaller_drawdown
+uv run python -m scripts.validate_accounting_factors
+uv run python -m scripts.validate_profitability_abroad
+uv run python -m scripts.validate_index_gold_trend
+
+# These two read the daily returns that validate_combined --cost-model tiered
+# writes (committed). Market timing also needs the database and the prices.
+uv run python -m scripts.validate_long_history
+uv run python -m scripts.validate_timing
+
+# The blend against SPY, with equal and with market-cap weights.
+uv run python -m scripts.validate_combined --cost-model tiered --weighting equal `
+    --end 2026-05-08 --output-dir results/blend_vs_spy/equal
+uv run python -m scripts.validate_combined --cost-model tiered --weighting cap `
+    --end 2026-05-08 --output-dir results/blend_vs_spy/cap
+uv run python -m scripts.validate_blend
+
+# Gold and trend following next to the blend; needs the cap-weighted run above.
+uv run python -m scripts.validate_gold_and_trend
+
+# Selling later; needs both runs above and the same two with the rule.
+uv run python -m scripts.validate_combined --cost-model tiered --weighting equal `
+    --hold-deciles 2 --end 2026-05-08 --output-dir results/holding_buffer/equal
+uv run python -m scripts.validate_combined --cost-model tiered --weighting cap `
+    --hold-deciles 2 --end 2026-05-08 --output-dir results/holding_buffer/cap
+uv run python -m scripts.validate_holding_buffer
+
+# Real funds; needs one price file per fund in data/raw/funds, not in git.
+uv run python -m scripts.validate_real_funds
+```
+
+The public series come from the Ken French library, FRED, the World Bank,
+the GLD fund, AQR and the European Central Bank. They are downloaded once
+and cached under `data/raw/`. The modules in
+[src/equity_research/data/factors/](src/equity_research/data/factors/)
+describe each source and its limits.
 
 See [docs/schema.md](docs/schema.md) for the bitemporal-query rationale,
 [docs/data-sources.md](docs/data-sources.md) for the vendor-convention
@@ -371,6 +601,7 @@ equity-research/
 │   └── cik_overrides.csv           # operator-maintained CIK exceptions
 ├── scripts/
 │   ├── ingest_eodhd.py             # EODHD universe + prices + CAs
+│   ├── backfill_all_prices.py      # prices + CAs of every active security
 │   ├── ingest_edgar.py             # SEC EDGAR fundamentals (per CIK or CSV)
 │   ├── resolve_ciks.py             # SEC ticker file -> securities.cik
 │   ├── select_backfill_scope.py    # pick CIKs to backfill by liquidity
@@ -378,7 +609,16 @@ equity-research/
 │   ├── seed_factor_etfs.py         # MTUM + USMV benchmark rows
 │   ├── validate_factor.py          # per-factor LO + LS validation
 │   ├── validate_combined.py        # 50/50 momentum + low-vol portfolio
-│   └── validate_blend.py           # cap-weighted blend against SPY
+│   ├── validate_timing.py          # market timing against SPY
+│   ├── validate_long_history.py    # both ideas on Ken French portfolios
+│   ├── validate_blend.py           # cap-weighted blend against SPY
+│   ├── validate_smaller_drawdown.py     # index return, smaller drawdown
+│   ├── validate_accounting_factors.py   # profitability and value
+│   ├── validate_profitability_abroad.py # profitability in Europe and Japan
+│   ├── validate_holding_buffer.py       # selling later
+│   ├── validate_gold_and_trend.py       # blend + gold + trend following
+│   ├── validate_real_funds.py           # the same mix with real funds
+│   └── validate_index_gold_trend.py     # index + gold + trend following
 ├── src/equity_research/
 │   ├── config.py                   # pydantic-settings, .env, defaults
 │   ├── logging.py                  # structlog JSON
@@ -386,16 +626,18 @@ equity-research/
 │   │   ├── ingestion/
 │   │   │   ├── edgar/              # SEC EDGAR loader + CIK resolver
 │   │   │   └── eodhd/              # EODHD universe / prices / CA loaders
-│   │   ├── factors/                # mcap panel, French UMD fetcher
+│   │   ├── access/                 # point-in-time share counts
+│   │   ├── factors/                # mcap panel; French, FRED, ECB, gold, trend, fund prices
 │   │   └── storage/                # DB models, session helpers
 │   ├── universe/                   # builder + PIT data access readers
 │   ├── signals/                    # Momentum 12-1, Low-Vol 252
-│   ├── portfolio/                  # LongOnlyDecile, LongShortDecile, CapWeightedLongOnlyDecile
+│   ├── portfolio/                  # decile portfolios (equal or cap weights), market timing
 │   ├── backtester/                 # engine, costs (flat + mcap-tiered), returns, results
-│   └── validation/                 # walk-forward, embargo, runner
-├── results/                        # committed validation reports + decision doc
+│   ├── reporting/                  # tearsheet and plots
+│   └── validation/                 # walk-forward, Sharpe difference intervals
+├── results/                        # committed reports, one folder per study
 │   └── step_2_realistic_costs_decision.md   # closes single-factor work
-└── tests/                          # mirrors src/, 235 passing
+└── tests/                          # mirrors src/ and scripts/
 ```
 
 ## Conventions

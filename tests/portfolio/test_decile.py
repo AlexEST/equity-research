@@ -183,11 +183,57 @@ def test_exposures_are_class_constants() -> None:
     assert LongShortDecile().net_exposure == 0.0
 
 
+# holding buffer ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("held", "expected"),
+    [
+        pytest.param((), range(91, 101), id="nothing held: the top decile"),
+        pytest.param((81, 90), [81, 90, *range(91, 101)], id="kept to the end of the range"),
+        pytest.param((80,), range(91, 101), id="sold just below the range"),
+        pytest.param((95,), range(91, 101), id="held and still in the top decile"),
+        pytest.param((7_777,), range(91, 101), id="sold when it leaves the universe"),
+    ],
+)
+def test_a_held_name_is_sold_only_below_the_hold_range(
+    held: Sequence[int], expected: Sequence[int]
+) -> None:
+    """Of 100 names the top two deciles are 81..100."""
+    weights = LongOnlyDecile(hold_deciles=2).construct(_rising_signal(), as_of=AS_OF, held=held)
+
+    assert list(weights.index) == list(expected)
+    np.testing.assert_allclose(weights.to_numpy(), 1.0 / len(expected))
+
+
+def test_without_a_buffer_holdings_do_not_matter() -> None:
+    weights = LongOnlyDecile().construct(_rising_signal(), as_of=AS_OF, held=range(1, 101))
+
+    assert list(weights.index) == list(range(91, 101))
+
+
+def test_cap_weights_cover_the_names_the_buffer_keeps() -> None:
+    caps = {sid: 10.0 for sid in range(1, 101)} | {85: 100.0}
+
+    weights = _cap_weighted(caps, hold_deciles=2).construct(
+        _rising_signal(), as_of=AS_OF, held=[80, 85]
+    )
+
+    assert list(weights.index) == [85, *range(91, 101)]
+    assert weights[85] == pytest.approx(100.0 / 200.0)
+
+
+@pytest.mark.parametrize("hold_deciles", [0, 11])
+def test_a_hold_range_must_lie_between_one_and_ten_deciles(hold_deciles: int) -> None:
+    with pytest.raises(ValueError, match="hold_deciles"):
+        LongOnlyDecile(hold_deciles=hold_deciles)
+
+
 # cap weights ---------------------------------------------------------------
 
 
 def _cap_weighted(
-    caps: dict[int, float], *, share_an_issuer: Sequence[int] = ()
+    caps: dict[int, float], *, share_an_issuer: Sequence[int] = (), hold_deciles: int = 1
 ) -> CapWeightedLongOnlyDecile:
     def market_caps(as_of: date, security_ids: Sequence[int]) -> dict[int, float]:
         assert as_of == AS_OF
@@ -198,6 +244,7 @@ def _cap_weighted(
         issuer_by_id={
             sid: "shared" if sid in share_an_issuer else f"issuer {sid}" for sid in range(1, 101)
         },
+        hold_deciles=hold_deciles,
     )
 
 
