@@ -83,7 +83,7 @@ from pathlib import Path
 import pandas as pd
 
 from equity_research.config import Settings, get_settings
-from equity_research.data.factors.euro_cash import fetch_euro_cash_monthly
+from equity_research.data.factors.ecb import fetch_euro_cash_monthly
 from equity_research.data.factors.french import FrenchDataFetcher
 from equity_research.data.factors.funds import read_fund_returns
 from equity_research.data.factors.gold import fetch_gold_fund_monthly
