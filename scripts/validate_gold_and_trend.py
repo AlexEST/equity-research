@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -116,15 +117,23 @@ def build_mixes(stocks: LongHistory, blend: str, diversifiers: pd.DataFrame) -> 
     """The blend, its mixes and the diversifiers (columns ``GOLD`` and
     ``TREND``), over the months every series has."""
     parts = diversifiers.assign(**{BLEND: stocks.portfolios[blend], _CASH: stocks.cash}).dropna()
-    mixes = {
-        name: sum(share * parts[part] for part, share in shares.items())
-        for name, shares in _MIXES.items()
-    }
     return LongHistory(
-        portfolios=pd.DataFrame({BLEND: parts[BLEND], **mixes, **parts[[GOLD, TREND]]}),
+        portfolios=pd.DataFrame(
+            {BLEND: parts[BLEND], **mix_returns(parts, _MIXES), **parts[[GOLD, TREND]]}
+        ),
         market=stocks.market.loc[parts.index],
         cash=parts[_CASH],
         market_name=stocks.market_name,
+    )
+
+
+def mix_returns(parts: pd.DataFrame, mixes: Mapping[str, Mapping[str, float]]) -> pd.DataFrame:
+    """Each mix holds its shares of the columns of ``parts``, reset monthly."""
+    return pd.DataFrame(
+        {
+            name: sum(share * parts[part] for part, share in shares.items())
+            for name, shares in mixes.items()
+        }
     )
 
 

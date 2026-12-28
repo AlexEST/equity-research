@@ -82,6 +82,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from equity_research.backtester.results import BacktestResults
 from equity_research.config import Settings, get_settings
 from equity_research.data.factors.ecb import fetch_euro_cash_monthly
 from equity_research.data.factors.french import FrenchDataFetcher
@@ -152,11 +153,19 @@ def decide(history: LongHistory) -> Decision:
     contest = compare(history, _CONTEST.deciding, _CONTEST.baseline)
     mix, index = contest.portfolio, history.measure(history.market)
     return Decision(
-        keeps_return=mix.annualized_return >= index.annualized_return - RETURN_GAP_ALLOWED,
-        cuts_drawdown=mix.max_drawdown >= index.max_drawdown * (1.0 - DRAWDOWN_CUT_REQUIRED),
+        keeps_return=keeps_return(mix, index),
+        cuts_drawdown=cuts_drawdown(mix, index),
         reaches_goal=contest.meets_goal,
         is_proven=contest.versus_market.ci_low > 0.0,
     )
+
+
+def keeps_return(portfolio: BacktestResults, index: BacktestResults) -> bool:
+    return portfolio.annualized_return >= index.annualized_return - RETURN_GAP_ALLOWED
+
+
+def cuts_drawdown(portfolio: BacktestResults, index: BacktestResults) -> bool:
+    return portfolio.max_drawdown >= index.max_drawdown * (1.0 - DRAWDOWN_CUT_REQUIRED)
 
 
 def main(argv: list[str] | None = None) -> int:
