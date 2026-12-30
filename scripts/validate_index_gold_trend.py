@@ -82,7 +82,7 @@ from scripts.validate_real_funds import cuts_drawdown, keeps_return
 INDEX, CASH = "index", "cash"
 WITH_CASH = "80% index, 20% cash"
 WITH_BOTH = "80% index, 10% gold, 10% trend"
-_MIXES = {
+MIXES = {
     WITH_CASH: {INDEX: 0.8, CASH: 0.2},
     WITH_BOTH: {INDEX: 0.8, GOLD: 0.1, TREND: 0.1},
 }
@@ -108,7 +108,7 @@ def build_test(returns: pd.DataFrame, index_name: str) -> LongHistory:
     """
     complete = returns.dropna()
     return LongHistory(
-        portfolios=pd.DataFrame({**mix_returns(complete, _MIXES), **complete[[GOLD, TREND]]}),
+        portfolios=pd.DataFrame({**mix_returns(complete, MIXES), **complete[[GOLD, TREND]]}),
         market=complete[INDEX],
         cash=complete[CASH],
         market_name=index_name,

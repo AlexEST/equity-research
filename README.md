@@ -77,6 +77,7 @@ count as misses.
 | [Do gold and trend following make the drawdown smaller?](#do-gold-and-trend-following-make-the-drawdown-smaller) | A near miss: seven of eight conditions met. |
 | [Does the 80/10/10 mix hold up with funds one can buy?](#does-the-801010-mix-hold-up-with-funds-one-can-buy) | No. The drawdown shrinks, but the return falls too far behind. |
 | [Does a plain index with gold and trend following fall less?](#does-a-plain-index-with-gold-and-trend-following-fall-less) | A near miss: enough in euros, not in dollars. |
+| [Does that mix survive costs and tax in euros?](#does-that-mix-survive-costs-and-tax-in-euros) | Yes, since 1999: about the return of the index with a drawdown of -41% against -58%. With real funds since 2017 it trails by a point a year. |
 
 The first study takes up the next three sections; each later one has its
 own. The first study's decision document with all numbers and CIs is at
@@ -397,6 +398,38 @@ Sharpe ratio and drawdown on month-ends:
 * The two took turns: trend carried the years before 2014, gold the years
   since. Alone, the trend fund returned 1.91% a year from 2014 on.
 
+### Does that mix survive costs and tax in euros?
+
+[results/index_mix_costs/index_mix_costs.md](results/index_mix_costs/index_mix_costs.md)
+takes the mix of the previous section, 80% index, 10% gold, 10% trend, and
+charges it what a private holder pays: commissions, half the bid-ask gap and
+tax on realised gains. The shares are reset once a year, in December. The
+protocol was committed before the first run. In six cases (30,000 and 100,000
+euros; 0%, 20% and 30% tax) the mix had to meet the two bars of the previous
+section and beat 80% index, 20% cash in return and drawdown. **It does in all
+six.** Return a year after the final sale and drawdown on month-ends, for
+30,000 euros from 1999-02 to 2026-05:
+
+| Portfolio | No tax | 20% tax | 30% tax |
+| --- | ---: | ---: | ---: |
+| US stock market, bought once | 8.93% / -58.2% | 8.14% / -58.2% | 7.68% / -58.2% |
+| 80% index, 20% cash | 7.75% / -45.5% | 6.89% / -45.9% | 6.41% / -46.1% |
+| **80% index, 10% gold, 10% trend, reset yearly** | 9.14% / -41.0% | 8.15% / -41.4% | 7.59% / -41.6% |
+| The same, reset monthly | 8.91% / -41.9% | 7.77% / -42.5% | 7.14% / -42.8% |
+
+* Once a year is enough. Without costs it did as well as monthly resets, and
+  after them it kept 0.2 to 0.5 points a year more. Any other month than
+  December passes too.
+* Commissions and spreads hardly matter: 667 euros in 27 years. Tax takes the
+  small lead over the index; what is left is the smaller drawdown.
+* Real funds did less well. From 2017-10 to 2026-11 the mix returned 13.78%
+  before tax with a drawdown of -14.3%, the S&P 500 fund 14.87% with -17.6%.
+  It would miss both bars there, though it earned more than with cash.
+* The years are those that suggested the mix, so this shows that costs do not
+  spoil it, not that it will work again. The near miss in dollars stands.
+* Tax is a flat rate on gains when a fund is sold. Real tax law differs from
+  country to country.
+
 ### What the studies deliberately did **not** cover
 
 * No walk-forward / out-of-sample for the single factors — there is no
@@ -406,8 +439,9 @@ Sharpe ratio and drawdown on month-ends:
   paper.
 * No blends of more than two factors on our own data. Profitability and
   value were tried on library portfolios only and did not earn a signal.
-* No tax modelling — adding it would only sharpen the negative
-  conclusion (top-decile rebalances realise short-term gains).
+* No tax modelling for our own stock portfolios — adding it would only
+  sharpen the negative conclusion (top-decile rebalances realise
+  short-term gains).
 
 ## Tech stack
 
@@ -569,6 +603,9 @@ uv run python -m scripts.validate_holding_buffer
 
 # Real funds; needs one price file per fund in data/raw/funds, not in git.
 uv run python -m scripts.validate_real_funds
+
+# The index mix after costs and tax; needs the same price files.
+uv run python -m scripts.validate_index_mix_costs
 ```
 
 The public series come from the Ken French library, FRED, the World Bank,
@@ -618,7 +655,8 @@ equity-research/
 │   ├── validate_holding_buffer.py       # selling later
 │   ├── validate_gold_and_trend.py       # blend + gold + trend following
 │   ├── validate_real_funds.py           # the same mix with real funds
-│   └── validate_index_gold_trend.py     # index + gold + trend following
+│   ├── validate_index_gold_trend.py     # index + gold + trend following
+│   └── validate_index_mix_costs.py      # the same after costs and tax
 ├── src/equity_research/
 │   ├── config.py                   # pydantic-settings, .env, defaults
 │   ├── logging.py                  # structlog JSON
@@ -632,7 +670,7 @@ equity-research/
 │   ├── universe/                   # builder + PIT data access readers
 │   ├── signals/                    # Momentum 12-1, Low-Vol 252
 │   ├── portfolio/                  # decile portfolios (equal or cap weights), market timing
-│   ├── backtester/                 # engine, costs (flat + mcap-tiered), returns, results
+│   ├── backtester/                 # engine, costs (flat + mcap-tiered), returns, results, a private holder's account
 │   ├── reporting/                  # tearsheet and plots
 │   └── validation/                 # walk-forward, Sharpe difference intervals
 ├── results/                        # committed reports, one folder per study
