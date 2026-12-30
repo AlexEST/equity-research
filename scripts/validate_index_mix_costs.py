@@ -55,6 +55,10 @@ Terms:
 * Drawdowns are measured on month-ends, on the worth of the account before
   the final sale.
 
+Added after the first run, as description only: without the momentum fund the
+prices of the real funds reach back to January 2015, so that longer span is
+shown next to the one announced above.
+
 Output: ``results/index_mix_costs/index_mix_costs.md``.
 """
 
@@ -88,6 +92,7 @@ from scripts.validate_real_funds import load_euro_returns as load_fund_returns
 AMOUNTS_EUR = (30_000.0, 100_000.0)
 TAX_RATES = (0.0, 0.20, 0.30)
 _DECEMBER = 12
+_FUNDS_ANNOUNCED_FROM = "2017-10-01"
 _SMALLEST_ORDER_EUR = 100.0
 _LISTED_FUND = OrderCost(minimum_eur=3.0, share_of_order=0.0005, half_spread=0.0005)
 _UNLISTED_FUND = OrderCost(minimum_eur=4.95, share_of_order=0.0, half_spread=0.0)
@@ -211,7 +216,10 @@ def _render_report(long_returns: pd.DataFrame, fund_returns: pd.DataFrame) -> st
         *_cases_section("Since 1999, the test that decides", long_returns),
         *_burden_section(long_returns),
         *_reset_month_section(long_returns),
-        *_cases_section("Real funds, shown only", fund_returns),
+        *_cases_section(
+            "Real funds, shown only", fund_returns.truncate(before=_FUNDS_ANNOUNCED_FROM)
+        ),
+        *_cases_section("Real funds as far back as their prices go, shown only", fund_returns),
     ]
     return "\n".join(lines)
 
